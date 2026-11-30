@@ -180,6 +180,14 @@ final class NDSerializer {
 
         if (dataType == DataType.STRING) {
             int size = bb.getInt();
+            if (size < 0 || size != shape.size()) {
+                throw new IllegalArgumentException(
+                        "String array shape " + shape + " does not match " + size + " strings");
+            }
+            // Each string needs at least a 2-byte length prefix.
+            if (size > bb.remaining() / 2) {
+                throw new IllegalArgumentException("Malformed NDArray data");
+            }
             String[] data = new String[size];
             for (int i = 0; i < size; ++i) {
                 data[i] = readUTF(bb);

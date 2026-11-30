@@ -278,6 +278,22 @@ public final class JavacppUtils {
     @SuppressWarnings({"unchecked", "try"})
     public static Pair<TF_Tensor, TFE_TensorHandle> createStringTensor(
             long[] dims, ByteBuffer[] src) {
+        long count = 1;
+        for (long dim : dims) {
+            if (dim < 0) {
+                count = -1;
+                break;
+            }
+            count = Math.multiplyExact(count, dim);
+        }
+        if (count != src.length) {
+            throw new IllegalArgumentException(
+                    "String tensor shape "
+                            + new Shape(dims)
+                            + " does not match "
+                            + src.length
+                            + " strings");
+        }
         int dType = TfDataType.toTf(DataType.STRING);
         long numBytes = (long) Loader.sizeof(TF_TString.class) * src.length;
         try (PointerScope ignored = new PointerScope()) {
