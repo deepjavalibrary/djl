@@ -43,6 +43,14 @@ public class TfNDManagerTest {
             Assert.assertEquals(
                     array.toStringArray()[1].getBytes(StandardCharsets.UTF_8), buf2.array());
 
+            TfNDManager tfManager = (TfNDManager) manager;
+            Assert.assertThrows(
+                    IllegalArgumentException.class,
+                    () -> tfManager.createStringTensor(new Shape(64), buf1));
+            Assert.assertThrows(
+                    IllegalArgumentException.class,
+                    () -> tfManager.createStringTensor(new Shape(1), buf1, buf2));
+
             array = manager.zeros(new Shape(2));
             final NDArray b = array;
             float[] expected = {2, 3};

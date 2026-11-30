@@ -114,6 +114,37 @@ public class NDSerializerTest {
         }
     }
 
+    @Test
+    public void testStringTensorCountMismatch() {
+        try (NDManager manager = NDManager.newBaseManager("PyTorch")) {
+            byte[] valid = manager.create(new String[] {"a", "b"}).encode();
+            Assert.assertEquals(
+                    NDArray.decode(manager, valid).toStringArray(), new String[] {"a", "b"});
+
+            // count 1 vs shape (2)
+            byte[] fewer = withStringCount(valid, 1);
+            Assert.assertThrows(
+                    IllegalArgumentException.class, () -> NDArray.decode(manager, fewer));
+            // count 3 vs shape (2)
+            byte[] more = withStringCount(valid, 3);
+            Assert.assertThrows(
+                    IllegalArgumentException.class, () -> NDArray.decode(manager, more));
+            // negative count
+            byte[] negative = withStringCount(valid, -1);
+            Assert.assertThrows(
+                    IllegalArgumentException.class, () -> NDArray.decode(manager, negative));
+        }
+    }
+
+    /** Rewrites the string-count field, which sits right before the two encoded strings. */
+    private static byte[] withStringCount(byte[] encoded, int count) {
+        byte[] buf = encoded.clone();
+        // trailing payload: 2 strings x (2-byte length + 1 byte) = 6 bytes, preceded by the count
+        int offset = buf.length - 6 - 4;
+        java.nio.ByteBuffer.wrap(buf, offset, 4).putInt(count);
+        return buf;
+    }
+
     private static byte[] encode(NDArray array) throws IOException {
         try (ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             NDSerializer.encodeAsNumpy(array, bos);
