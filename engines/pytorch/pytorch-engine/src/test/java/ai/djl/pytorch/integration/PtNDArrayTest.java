@@ -77,6 +77,16 @@ public class PtNDArrayTest {
     }
 
     @Test
+    public void testToUnsupportedDataType() {
+        TestRequirements.notMacX86();
+
+        try (NDManager manager = NDManager.newBaseManager(Device.cpu())) {
+            NDArray array = manager.create(new int[] {1});
+            Assert.assertThrows(EngineException.class, () -> array.toType(DataType.INT16, false));
+        }
+    }
+
+    @Test
     public void testStringTensor() {
         TestRequirements.notMacX86();
 
