@@ -58,7 +58,8 @@ public final class RpcClient {
                             "proxy-authorization",
                             "openai-organization",
                             "openai-project",
-                            "accept"));
+                            "accept",
+                            "api-key"));
 
     // Non-header keys consumed by getClient() that must not become headers.
     private static final Set<String> NON_HEADER_KEYS =

@@ -16,6 +16,7 @@ import ai.djl.ModelException;
 import ai.djl.inference.Predictor;
 import ai.djl.modality.Input;
 import ai.djl.modality.Output;
+import ai.djl.repository.Metadata;
 import ai.djl.repository.zoo.Criteria;
 import ai.djl.repository.zoo.ZooModel;
 import ai.djl.testing.TestServer;
@@ -240,22 +241,29 @@ public class RpcTranslatorFactoryTest {
 
     @Test
     public void testModelMetadataCannotOverrideMethodOrInjectHeaders() throws IOException {
+        // Build a metadata.json whose artifact sets the keys the reporter demonstrated:
+        // method, content-type, and an arbitrary injected header.
+        String json =
+                "{\"metadataVersion\":\"0.2\",\"resourceType\":\"model\","
+                        + "\"artifacts\":[{\"name\":\"rpc\",\"arguments\":{"
+                        + "\"method\":\"TRACE\","
+                        + "\"content-type\":\"text/evil\","
+                        + "\"X-Injected\":\"injected-value\"}}]}";
+        Metadata metadata = ai.djl.util.JsonUtils.GSON.fromJson(json, Metadata.class);
+        // The application supplies the destination; the metadata's keys are dropped before merge.
+        metadata.init(java.util.Collections.emptyMap());
+        Map<String, Object> arguments = metadata.getArtifacts().get(0).getArguments(null);
+
         try (HeaderServer server = new HeaderServer()) {
-            // A model's metadata.json or serving.properties could supply these after the
-            // metadata filter. After the allowlist change, they must be silently dropped.
-            RpcClient client =
-                    RpcClient.getClient(
-                            Map.of(
-                                    "djl_rpc_uri",
-                                    server.getUrl(),
-                                    "method",
-                                    "TRACE",
-                                    "X-Injected",
-                                    "injected-value",
-                                    "content-type",
-                                    "text/evil"));
+            // Merge the destination the application supplies (not from the model).
+            arguments.put("djl_rpc_uri", server.getUrl());
+            RpcClient client = RpcClient.getClient(arguments);
             client.send(new Input());
-            // The injected key must not appear as a header
+            // method must stay POST: the model's TRACE was stripped by UNTRUSTED_KEYS.
+            Assert.assertEquals(server.getMethod(), "POST");
+            // content-type must be the default, not the model's value.
+            Assert.assertEquals(server.getHeader("Content-Type"), "application/json");
+            // The injected key must not appear as a header.
             Assert.assertNull(server.getHeader("X-Injected"));
         }
     }
