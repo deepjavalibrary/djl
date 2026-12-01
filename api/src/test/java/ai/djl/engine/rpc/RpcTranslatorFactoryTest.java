@@ -238,6 +238,28 @@ public class RpcTranslatorFactoryTest {
         }
     }
 
+    @Test
+    public void testModelMetadataCannotOverrideMethodOrInjectHeaders() throws IOException {
+        try (HeaderServer server = new HeaderServer()) {
+            // A model's metadata.json or serving.properties could supply these after the
+            // metadata filter. After the allowlist change, they must be silently dropped.
+            RpcClient client =
+                    RpcClient.getClient(
+                            Map.of(
+                                    "djl_rpc_uri",
+                                    server.getUrl(),
+                                    "method",
+                                    "TRACE",
+                                    "X-Injected",
+                                    "injected-value",
+                                    "content-type",
+                                    "text/evil"));
+            client.send(new Input());
+            // The injected key must not appear as a header
+            Assert.assertNull(server.getHeader("X-Injected"));
+        }
+    }
+
     private static final class TestData implements JsonSerializable {
 
         private static final long serialVersionUID = 1L;
@@ -275,12 +297,14 @@ public class RpcTranslatorFactoryTest {
 
         private final HttpServer server;
         private final AtomicReference<Headers> requestHeaders = new AtomicReference<>();
+        private final AtomicReference<String> requestMethod = new AtomicReference<>();
 
         HeaderServer() throws IOException {
             server = HttpServer.create(new InetSocketAddress(0), 0);
             server.createContext(
                     "/invocations",
                     exchange -> {
+                        requestMethod.set(exchange.getRequestMethod());
                         Headers received = new Headers();
                         received.putAll(exchange.getRequestHeaders());
                         requestHeaders.set(received);
@@ -300,6 +324,10 @@ public class RpcTranslatorFactoryTest {
         String getHeader(String name) {
             Headers received = requestHeaders.get();
             return received == null ? null : received.getFirst(name);
+        }
+
+        String getMethod() {
+            return requestMethod.get();
         }
 
         String getAuthorization() {

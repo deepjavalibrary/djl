@@ -55,7 +55,9 @@ public class Artifact {
                                     "openai-organization",
                                     "openai-project",
                                     "customoplibrary",
-                                    "profileroutput")));
+                                    "profileroutput",
+                                    "method",
+                                    "content-type")));
 
     private transient String metadataVersion;
     private String version;

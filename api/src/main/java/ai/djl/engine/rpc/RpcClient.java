@@ -45,7 +45,23 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class RpcClient {
 
     private static final Logger logger = LoggerFactory.getLogger(RpcClient.class);
-    private static final Set<String> RESERVED_KEYS =
+    // Keys allowed to become outbound HTTP headers. Any key a model's metadata can supply that
+    // is not in this list is dropped. Credential keys that must stay off the wire are also listed
+    // in Artifact.UNTRUSTED_KEYS so the metadata filter strips them before they reach here.
+    private static final Set<String> HEADER_ALLOWLIST =
+            new HashSet<>(
+                    Arrays.asList(
+                            "authorization",
+                            "x-api-key",
+                            "x-goog-api-key",
+                            "cookie",
+                            "proxy-authorization",
+                            "openai-organization",
+                            "openai-project",
+                            "accept"));
+
+    // Non-header keys consumed by getClient() that must not become headers.
+    private static final Set<String> NON_HEADER_KEYS =
             new HashSet<>(
                     Arrays.asList(
                             "engine",
@@ -96,7 +112,12 @@ public final class RpcClient {
         for (Map.Entry<String, ?> entry : arguments.entrySet()) {
             String key = entry.getKey();
             String value = entry.getValue().toString().trim();
-            if (RESERVED_KEYS.contains(key.toLowerCase(Locale.ROOT))) {
+            String lk = key.toLowerCase(Locale.ROOT);
+            if (NON_HEADER_KEYS.contains(lk)) {
+                continue;
+            }
+            if (!HEADER_ALLOWLIST.contains(lk)) {
+                logger.debug("Ignoring unexpected argument as HTTP header: {}", key);
                 continue;
             }
             httpHeaders.put(new CaseInsensitiveKey(key), value);
