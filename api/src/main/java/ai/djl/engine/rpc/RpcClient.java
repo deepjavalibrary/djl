@@ -59,7 +59,8 @@ public final class RpcClient {
                             "openai-organization",
                             "openai-project",
                             "accept",
-                            "api-key"));
+                            "api-key",
+                            "anthropic-version"));
 
     // Non-header keys consumed by getClient() that must not become headers.
     private static final Set<String> NON_HEADER_KEYS =
