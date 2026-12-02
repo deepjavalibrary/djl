@@ -16,6 +16,7 @@ import ai.djl.ModelException;
 import ai.djl.inference.Predictor;
 import ai.djl.modality.Input;
 import ai.djl.modality.Output;
+import ai.djl.repository.Artifact;
 import ai.djl.repository.Metadata;
 import ai.djl.repository.zoo.Criteria;
 import ai.djl.repository.zoo.ZooModel;
@@ -230,12 +231,23 @@ public class RpcTranslatorFactoryTest {
                                     "x-api-key",
                                     "application-key",
                                     "Accept",
-                                    "*/*"));
+                                    "*/*",
+                                    "anthropic-beta",
+                                    "application-beta"));
             client.send(new Input());
             Assert.assertEquals(server.getHeader("Authorization"), "Basic application-secret");
             Assert.assertEquals(server.getHeader("Cookie"), "session=application");
             Assert.assertEquals(server.getHeader("x-api-key"), "application-key");
             Assert.assertEquals(server.getHeader("Accept"), "*/*");
+            Assert.assertEquals(server.getHeader("anthropic-beta"), "application-beta");
+        }
+    }
+
+    @Test
+    public void testHeaderAllowlistIsUntrusted() {
+        // Every header an argument can set must be one a model's metadata cannot supply.
+        for (String header : RpcClient.HEADER_ALLOWLIST) {
+            Assert.assertTrue(Artifact.isUntrustedKey(header), header);
         }
     }
 
@@ -248,6 +260,7 @@ public class RpcTranslatorFactoryTest {
                         + "\"artifacts\":[{\"name\":\"rpc\",\"arguments\":{"
                         + "\"method\":\"TRACE\","
                         + "\"content-type\":\"text/evil\","
+                        + "\"anthropic-version\":\"model-version\","
                         + "\"X-Injected\":\"injected-value\"}}]}";
         Metadata metadata = ai.djl.util.JsonUtils.GSON.fromJson(json, Metadata.class);
         // The application supplies the destination; the metadata's keys are dropped before merge.
@@ -265,6 +278,8 @@ public class RpcTranslatorFactoryTest {
             Assert.assertEquals(server.getHeader("Content-Type"), "application/json");
             // The injected key must not appear as a header.
             Assert.assertNull(server.getHeader("X-Injected"));
+            // An allowlisted header is still the application's alone.
+            Assert.assertNull(server.getHeader("anthropic-version"));
         }
     }
 

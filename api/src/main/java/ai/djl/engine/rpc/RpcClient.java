@@ -27,9 +27,11 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.Reader;
+import java.io.UnsupportedEncodingException;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -45,10 +47,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class RpcClient {
 
     private static final Logger logger = LoggerFactory.getLogger(RpcClient.class);
-    // Keys allowed to become outbound HTTP headers. Any key a model's metadata can supply that
-    // is not in this list is dropped. Credential keys that must stay off the wire are also listed
-    // in Artifact.UNTRUSTED_KEYS so the metadata filter strips them before they reach here.
-    private static final Set<String> HEADER_ALLOWLIST =
+    // Arguments allowed to become outbound HTTP headers. Each must also be in
+    // Artifact.UNTRUSTED_KEYS so only the application, never a model's metadata, can set it.
+    static final Set<String> HEADER_ALLOWLIST =
             new HashSet<>(
                     Arrays.asList(
                             "authorization",
@@ -58,11 +59,13 @@ public final class RpcClient {
                             "proxy-authorization",
                             "openai-organization",
                             "openai-project",
+                            "openai-beta",
                             "accept",
                             "api-key",
-                            "anthropic-version"));
+                            "anthropic-version",
+                            "anthropic-beta"));
 
-    // Non-header keys consumed by getClient() that must not become headers.
+    // Keys getClient() or the model loader consumes; skipped without a warning.
     private static final Set<String> NON_HEADER_KEYS =
             new HashSet<>(
                     Arrays.asList(
@@ -110,6 +113,7 @@ public final class RpcClient {
         String method = getOrDefault(arguments, "method", "POST");
         String apiKey = getOrDefault(arguments, "api_key", null);
         String contentType = getOrDefault(arguments, "content-type", "application/json");
+        Set<String> queryKeys = getQueryKeys(url);
         Map<CaseInsensitiveKey, String> httpHeaders = new ConcurrentHashMap<>();
         for (Map.Entry<String, ?> entry : arguments.entrySet()) {
             String key = entry.getKey();
@@ -119,7 +123,13 @@ public final class RpcClient {
                 continue;
             }
             if (!HEADER_ALLOWLIST.contains(lk)) {
-                logger.debug("Ignoring unexpected argument as HTTP header: {}", key);
+                // A URL query parameter is already sent on the URL.
+                if (!queryKeys.contains(lk)) {
+                    logger.warn(
+                            "Argument {} is not sent as an HTTP header; set it as an Input property"
+                                    + " to send it.",
+                            key);
+                }
                 continue;
             }
             httpHeaders.put(new CaseInsensitiveKey(key), value);
@@ -273,8 +283,25 @@ public final class RpcClient {
         }
     }
 
+    private static Set<String> getQueryKeys(String url) throws MalformedURLException {
+        Set<String> keys = new HashSet<>();
+        String query = new URL(url).getQuery();
+        if (query == null || query.isEmpty()) {
+            return keys;
+        }
+        for (String pair : query.split("&")) {
+            String name = pair.split("=", 2)[0];
+            try {
+                keys.add(URLDecoder.decode(name, "UTF-8").toLowerCase(Locale.ROOT));
+            } catch (UnsupportedEncodingException | IllegalArgumentException e) {
+                keys.add(name.toLowerCase(Locale.ROOT));
+            }
+        }
+        return keys;
+    }
+
     private static String getOrDefault(Map<String, ?> arguments, String key, String def) {
-        // Folded the way RESERVED_KEYS is: equalsIgnoreCase treats the dotless "ı" as "i", so a
+        // Folded the way the header filter is: equalsIgnoreCase treats the dotless "ı" as "i", so a
         // key this read as api_key could pass a ROOT-lowercased filter.
         String wanted = key.toLowerCase(Locale.ROOT);
         for (Map.Entry<String, ?> entry : arguments.entrySet()) {

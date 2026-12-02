@@ -54,6 +54,10 @@ public class Artifact {
                                     "proxy-authorization",
                                     "openai-organization",
                                     "openai-project",
+                                    "openai-beta",
+                                    "accept",
+                                    "anthropic-version",
+                                    "anthropic-beta",
                                     "customoplibrary",
                                     "profileroutput",
                                     "method",
@@ -219,12 +223,13 @@ public class Artifact {
     /**
      * Returns whether a key may not be set by a model.
      *
-     * <p>Each names native code to load, a file to write, a destination to connect to or the
-     * credentials to send there: {@code djl_rpc_uri}, {@code customOpLibrary}, {@code
-     * profilerOutput}, {@code api_key} and every header {@link ai.djl.engine.rpc.RpcClient}
-     * authenticates with. This is the single check on the option names, and no engine gates them
-     * again. It applies to metadata only: {@link ai.djl.repository.zoo.Criteria}, a repository
-     * URL's query arguments and a repository's own arguments are all merged afterwards.
+     * <p>Each names native code to load, a file to write, a destination to connect to, or what to
+     * send there: {@code djl_rpc_uri}, {@code customOpLibrary}, {@code profilerOutput}, {@code
+     * api_key}, {@code method}, {@code content-type} and every header {@link
+     * ai.djl.engine.rpc.RpcClient} sends from arguments. This is the single check on the option
+     * names, and no engine gates them again. It applies to metadata only: {@link
+     * ai.djl.repository.zoo.Criteria}, a repository URL's query arguments and a repository's own
+     * arguments are all merged afterwards.
      *
      * @param key an argument or option name
      * @return true if a model may not set the key
