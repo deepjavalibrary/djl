@@ -75,10 +75,14 @@ inline std::string GetStringFromJString(JNIEnv* env, jstring jstr) {
 
 // Creates a java.lang.String from standard UTF-8, including NUL and characters outside the BMP.
 // Use this instead of NewStringUTF for any text that is not known to be ASCII.
+// Returns nullptr with a Java exception pending (such as OutOfMemoryError) if the string cannot be created.
 inline jstring GetJStringFromString(JNIEnv* env, const std::string& str) {
   const StringReflection& reflection = GetStringReflection(env);
   const auto len = static_cast<jsize>(str.length());
   jbyteArray jbytes = env->NewByteArray(len);
+  if (jbytes == nullptr) {
+    return nullptr;
+  }
   env->SetByteArrayRegion(jbytes, 0, len, reinterpret_cast<const jbyte*>(str.data()));
   auto jstr = (jstring) env->NewObject(reflection.string_class, reflection.ctor, jbytes, reflection.utf8_charset);
   env->DeleteLocalRef(jbytes);
@@ -151,9 +155,16 @@ inline std::vector<std::string> GetVecFromJStringArray(JNIEnv* env, jobjectArray
 inline jobjectArray GetStringArrayFromVec(JNIEnv* env, const std::vector <std::string> &vec) {
   const StringReflection& reflection = GetStringReflection(env);
   jobjectArray array = env->NewObjectArray(vec.size(), reflection.string_class, nullptr);
+  if (array == nullptr) {
+    return nullptr;
+  }
 
   for (int i = 0; i < vec.size(); ++i) {
     jstring jstr = GetJStringFromString(env, vec[i]);
+    if (jstr == nullptr) {
+      env->DeleteLocalRef(array);
+      return nullptr;
+    }
     env->SetObjectArrayElement(array, i, jstr);
     env->DeleteLocalRef(jstr);
   }
@@ -209,8 +220,17 @@ inline std::vector<std::vector<size_t>> Get2DVecFrom2DLongArray(JNIEnv* env, job
 // String[][]
 inline jobjectArray Get2DStringArrayFrom2DVec(JNIEnv* env, const std::vector<std::vector<std::string>> &vec) {
   jobjectArray array = env->NewObjectArray(vec.size(), env->FindClass("[Ljava/lang/String;"), nullptr);
+  if (array == nullptr) {
+    return nullptr;
+  }
   for (int i = 0; i < vec.size(); ++i) {
-    env->SetObjectArrayElement(array, i, GetStringArrayFromVec(env, vec[i]));
+    jobjectArray inner = GetStringArrayFromVec(env, vec[i]);
+    if (inner == nullptr) {
+      env->DeleteLocalRef(array);
+      return nullptr;
+    }
+    env->SetObjectArrayElement(array, i, inner);
+    env->DeleteLocalRef(inner);
   }
   return array;
 }

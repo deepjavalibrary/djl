@@ -22,18 +22,27 @@ Log::Log(JNIEnv* env) : env(env), logger(get_log_object(env)) {}
 
 void Log::info(const std::string& message) {
   jstring jmessage = djl::utils::jni::GetJStringFromString(env, message);
+  if (jmessage == nullptr) {
+    return;
+  }
   env->CallVoidMethod(logger, INFO_METHOD, jmessage);
   env->DeleteLocalRef(jmessage);
 }
 
 void Log::debug(const std::string& message) {
   jstring jmessage = djl::utils::jni::GetJStringFromString(env, message);
+  if (jmessage == nullptr) {
+    return;
+  }
   env->CallVoidMethod(logger, DEBUG_METHOD, jmessage);
   env->DeleteLocalRef(jmessage);
 }
 
 void Log::error(const std::string& message) {
   jstring jmessage = djl::utils::jni::GetJStringFromString(env, message);
+  if (jmessage == nullptr) {
+    return;
+  }
   env->CallVoidMethod(logger, ERROR_METHOD, jmessage);
   env->DeleteLocalRef(jmessage);
 }
