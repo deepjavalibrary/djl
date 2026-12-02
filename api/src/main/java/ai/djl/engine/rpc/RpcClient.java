@@ -63,7 +63,9 @@ public final class RpcClient {
                             "accept",
                             "api-key",
                             "anthropic-version",
-                            "anthropic-beta"));
+                            "anthropic-beta",
+                            "user-agent",
+                            "x-request-id"));
 
     // Keys getClient() or the model loader consumes; skipped without a warning.
     private static final Set<String> NON_HEADER_KEYS =

@@ -58,6 +58,8 @@ public class Artifact {
                                     "accept",
                                     "anthropic-version",
                                     "anthropic-beta",
+                                    "user-agent",
+                                    "x-request-id",
                                     "customoplibrary",
                                     "profileroutput",
                                     "method",

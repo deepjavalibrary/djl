@@ -233,13 +233,19 @@ public class RpcTranslatorFactoryTest {
                                     "Accept",
                                     "*/*",
                                     "anthropic-beta",
-                                    "application-beta"));
+                                    "application-beta",
+                                    "User-Agent",
+                                    "application-agent",
+                                    "X-Request-ID",
+                                    "application-request"));
             client.send(new Input());
             Assert.assertEquals(server.getHeader("Authorization"), "Basic application-secret");
             Assert.assertEquals(server.getHeader("Cookie"), "session=application");
             Assert.assertEquals(server.getHeader("x-api-key"), "application-key");
             Assert.assertEquals(server.getHeader("Accept"), "*/*");
             Assert.assertEquals(server.getHeader("anthropic-beta"), "application-beta");
+            Assert.assertEquals(server.getHeader("User-Agent"), "application-agent");
+            Assert.assertEquals(server.getHeader("X-Request-ID"), "application-request");
         }
     }
 
