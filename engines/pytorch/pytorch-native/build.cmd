@@ -14,7 +14,9 @@ if exist %FILEPATH% (
     echo Couldn't find %FILEPATH%, downloading it ...
     echo Downloading from: %DOWNLOAD_URL%
     powershell -Command "(New-Object Net.WebClient).DownloadFile('%DOWNLOAD_URL%', '%cd%\libtorch.zip')"
-    powershell -Command "Expand-Archive -LiteralPath libtorch.zip -DestinationPath %cd%"
+    if errorlevel 1 exit /b 1
+    tar.exe -xf libtorch.zip
+    if errorlevel 1 exit /b 1
     del /f libtorch.zip
     echo Finished downloading libtorch
 )
