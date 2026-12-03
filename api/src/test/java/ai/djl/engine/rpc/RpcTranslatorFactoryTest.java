@@ -16,6 +16,8 @@ import ai.djl.ModelException;
 import ai.djl.inference.Predictor;
 import ai.djl.modality.Input;
 import ai.djl.modality.Output;
+import ai.djl.repository.Artifact;
+import ai.djl.repository.Metadata;
 import ai.djl.repository.zoo.Criteria;
 import ai.djl.repository.zoo.ZooModel;
 import ai.djl.testing.TestServer;
@@ -229,12 +231,61 @@ public class RpcTranslatorFactoryTest {
                                     "x-api-key",
                                     "application-key",
                                     "Accept",
-                                    "*/*"));
+                                    "*/*",
+                                    "anthropic-beta",
+                                    "application-beta",
+                                    "User-Agent",
+                                    "application-agent",
+                                    "X-Request-ID",
+                                    "application-request"));
             client.send(new Input());
             Assert.assertEquals(server.getHeader("Authorization"), "Basic application-secret");
             Assert.assertEquals(server.getHeader("Cookie"), "session=application");
             Assert.assertEquals(server.getHeader("x-api-key"), "application-key");
             Assert.assertEquals(server.getHeader("Accept"), "*/*");
+            Assert.assertEquals(server.getHeader("anthropic-beta"), "application-beta");
+            Assert.assertEquals(server.getHeader("User-Agent"), "application-agent");
+            Assert.assertEquals(server.getHeader("X-Request-ID"), "application-request");
+        }
+    }
+
+    @Test
+    public void testHeaderAllowlistIsUntrusted() {
+        // Every header an argument can set must be one a model's metadata cannot supply.
+        for (String header : RpcClient.HEADER_ALLOWLIST) {
+            Assert.assertTrue(Artifact.isUntrustedKey(header), header);
+        }
+    }
+
+    @Test
+    public void testModelMetadataCannotOverrideMethodOrInjectHeaders() throws IOException {
+        // Build a metadata.json whose artifact sets the keys the reporter demonstrated:
+        // method, content-type, and an arbitrary injected header.
+        String json =
+                "{\"metadataVersion\":\"0.2\",\"resourceType\":\"model\","
+                        + "\"artifacts\":[{\"name\":\"rpc\",\"arguments\":{"
+                        + "\"method\":\"TRACE\","
+                        + "\"content-type\":\"text/evil\","
+                        + "\"anthropic-version\":\"model-version\","
+                        + "\"X-Injected\":\"injected-value\"}}]}";
+        Metadata metadata = ai.djl.util.JsonUtils.GSON.fromJson(json, Metadata.class);
+        // The application supplies the destination; the metadata's keys are dropped before merge.
+        metadata.init(java.util.Collections.emptyMap());
+        Map<String, Object> arguments = metadata.getArtifacts().get(0).getArguments(null);
+
+        try (HeaderServer server = new HeaderServer()) {
+            // Merge the destination the application supplies (not from the model).
+            arguments.put("djl_rpc_uri", server.getUrl());
+            RpcClient client = RpcClient.getClient(arguments);
+            client.send(new Input());
+            // method must stay POST: the model's TRACE was stripped by UNTRUSTED_KEYS.
+            Assert.assertEquals(server.getMethod(), "POST");
+            // content-type must be the default, not the model's value.
+            Assert.assertEquals(server.getHeader("Content-Type"), "application/json");
+            // The injected key must not appear as a header.
+            Assert.assertNull(server.getHeader("X-Injected"));
+            // An allowlisted header is still the application's alone.
+            Assert.assertNull(server.getHeader("anthropic-version"));
         }
     }
 
@@ -275,12 +326,14 @@ public class RpcTranslatorFactoryTest {
 
         private final HttpServer server;
         private final AtomicReference<Headers> requestHeaders = new AtomicReference<>();
+        private final AtomicReference<String> requestMethod = new AtomicReference<>();
 
         HeaderServer() throws IOException {
             server = HttpServer.create(new InetSocketAddress(0), 0);
             server.createContext(
                     "/invocations",
                     exchange -> {
+                        requestMethod.set(exchange.getRequestMethod());
                         Headers received = new Headers();
                         received.putAll(exchange.getRequestHeaders());
                         requestHeaders.set(received);
@@ -300,6 +353,10 @@ public class RpcTranslatorFactoryTest {
         String getHeader(String name) {
             Headers received = requestHeaders.get();
             return received == null ? null : received.getFirst(name);
+        }
+
+        String getMethod() {
+            return requestMethod.get();
         }
 
         String getAuthorization() {
