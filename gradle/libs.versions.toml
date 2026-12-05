@@ -16,6 +16,7 @@ sentencepiece = "0.2.0"
 tokenizers = "0.21.0"
 
 slf4j = "2.0.17"
+graalvm = "23.1.13"
 log4j_slf4j = "2.26.0"
 gson = "2.13.1"
 jna = "5.17.0"
@@ -46,6 +47,7 @@ mockito = "5.18.0"
 [libraries]
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+graalvm-nativeimage = { module = "org.graalvm.sdk:nativeimage", version.ref = "graalvm" }
 google-gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 commons-logging = { module = "commons-logging:commons-logging", version.ref = "commonsLogging" }
