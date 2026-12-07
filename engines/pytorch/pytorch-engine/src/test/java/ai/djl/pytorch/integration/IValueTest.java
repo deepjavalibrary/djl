@@ -226,4 +226,98 @@ public class IValueTest {
             ret.close();
         }
     }
+
+    /**
+     * Exercises the single-JNI {@code iValueToTensorHandles} flattening fast path and its Java
+     * fallback: repeated calls on a single-tensor IValue, empty/nested/large (&gt; 64) tensor
+     * tuples, mixed tuples containing dicts or strings, and unsupported leaf types.
+     */
+    @Test
+    public void testToNDListFlatteningAndFallback() {
+        TestRequirements.notMacX86();
+
+        try (PtNDManager manager = (PtNDManager) NDManager.newBaseManager()) {
+            PtNDArray a = (PtNDArray) manager.create(new float[] {1f, 2f});
+            PtNDArray b = (PtNDArray) manager.create(new float[] {3f, 4f});
+            PtNDArray c = (PtNDArray) manager.create(new float[] {5f, 6f});
+
+            // Single tensor: calling toNDList twice must leave the IValue intact
+            try (IValue iv = IValue.from(a)) {
+                Assert.assertEquals(iv.toNDList(manager).singletonOrThrow(), a);
+                Assert.assertEquals(iv.toNDList(manager).singletonOrThrow(), a);
+            }
+
+            // Empty tuple -> empty NDList
+            try (IValue emptyTuple = IValue.tupleFrom()) {
+                Assert.assertTrue(emptyTuple.toNDList(manager).isEmpty());
+            }
+
+            // Nested Tuple(a, Tuple(b, List(c)))
+            try (IValue ivA = IValue.from(a);
+                    IValue ivB = IValue.from(b);
+                    IValue ivListC = IValue.listFrom(c);
+                    IValue inner = IValue.tupleFrom(ivB, ivListC);
+                    IValue outer = IValue.tupleFrom(ivA, inner)) {
+                NDList flat = outer.toNDList(manager);
+                Assert.assertEquals(flat.size(), 3);
+                Assert.assertEquals(flat.get(0), a);
+                Assert.assertEquals(flat.get(1), b);
+                Assert.assertEquals(flat.get(2), c);
+            }
+
+            // Large tensor tuple (> 64 stack capacity) exercises heap fallback in native flattening
+            IValue[] elems = new IValue[70];
+            try {
+                for (int i = 0; i < elems.length; i++) {
+                    elems[i] = IValue.from((PtNDArray) manager.create(new float[] {i}));
+                }
+                try (IValue bigTuple = IValue.tupleFrom(elems)) {
+                    NDList flat = bigTuple.toNDList(manager);
+                    Assert.assertEquals(flat.size(), 70);
+                    Assert.assertEquals(flat.get(0).toFloatArray(), new float[] {0f});
+                    Assert.assertEquals(flat.get(69).toFloatArray(), new float[] {69f});
+                }
+            } finally {
+                for (IValue elem : elems) {
+                    if (elem != null) {
+                        elem.close();
+                    }
+                }
+            }
+
+            // Mixed Tuple(tensor, dict) falls back cleanly without mutating the IValue
+            Map<String, PtNDArray> dict = new ConcurrentHashMap<>();
+            dict.put("k", b);
+            try (IValue ivA = IValue.from(a);
+                    IValue ivDict = IValue.stringMapFrom(dict);
+                    IValue mixed = IValue.tupleFrom(ivA, ivDict)) {
+                NDList flat = mixed.toNDList(manager);
+                Assert.assertEquals(flat.size(), 2);
+                Assert.assertEquals(flat.get(0), a);
+                Assert.assertEquals(flat.get("k"), b);
+            }
+
+            // Mixed Tuple(tensor, string) falls back cleanly
+            try (IValue ivA = IValue.from(a);
+                    IValue ivStr = IValue.from("hello");
+                    IValue mixed = IValue.tupleFrom(ivA, ivStr)) {
+                NDList flat = mixed.toNDList(manager);
+                Assert.assertEquals(flat.size(), 2);
+                Assert.assertEquals(flat.get(0), a);
+                Assert.assertEquals(flat.get(1).toStringArray(), new String[] {"hello"});
+            }
+
+            // Unsupported leaves still throw UnsupportedOperationException
+            try (IValue ivInt = IValue.from(42L)) {
+                Assert.assertThrows(
+                        UnsupportedOperationException.class, () -> ivInt.toNDList(manager));
+            }
+            try (IValue ivA = IValue.from(a);
+                    IValue ivInt = IValue.from(42L);
+                    IValue mixed = IValue.tupleFrom(ivA, ivInt)) {
+                Assert.assertThrows(
+                        UnsupportedOperationException.class, () -> mixed.toNDList(manager));
+            }
+        }
+    }
 }
