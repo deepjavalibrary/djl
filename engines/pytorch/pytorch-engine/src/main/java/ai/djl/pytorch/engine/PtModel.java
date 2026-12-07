@@ -86,14 +86,26 @@ public class PtModel extends BaseModel {
             String[] extraFileValues = Utils.EMPTY_ARRAY;
             boolean mapLocation = false;
             boolean trainParam = false;
+            boolean freeze = false;
+            boolean optimizeForInference = false;
+            String[] preservedAttrs = Utils.EMPTY_ARRAY;
+            String[] preservedMethods = Utils.EMPTY_ARRAY;
             // load jit extra files
             if (options != null) {
                 if (options.containsKey("extraFiles")) {
                     extraFileKeys = ((String) options.get("extraFiles")).split(",");
                     extraFileValues = new String[extraFileKeys.length];
                 }
-                trainParam = Boolean.parseBoolean((String) options.get("trainParam"));
-                mapLocation = Boolean.parseBoolean((String) options.get("mapLocation"));
+                trainParam = parseBooleanOption(options, "trainParam");
+                mapLocation = parseBooleanOption(options, "mapLocation");
+                freeze = parseBooleanOption(options, "freeze");
+                optimizeForInference = parseBooleanOption(options, "optimizeForInference");
+                preservedAttrs = parseCsvOption(options, "preservedAttrs");
+                preservedMethods = parseCsvOption(options, "preservedMethods");
+            }
+            if (trainParam && (freeze || optimizeForInference)) {
+                throw new IllegalArgumentException(
+                        "Cannot enable optimizeForInference or freeze when trainParam is true");
             }
             block =
                     JniUtils.loadModule(
@@ -106,6 +118,13 @@ public class PtModel extends BaseModel {
             for (int i = 0; i < extraFileKeys.length; i++) {
                 properties.put(extraFileKeys[i], extraFileValues[i]);
             }
+
+            applyInferenceOptimizations(
+                    (PtSymbolBlock) block,
+                    freeze,
+                    optimizeForInference,
+                    preservedAttrs,
+                    preservedMethods);
 
             /*
              * By default, the parameters are frozen, since the previous version before adding this
@@ -124,10 +143,24 @@ public class PtModel extends BaseModel {
     public void load(InputStream modelStream, Map<String, ?> options)
             throws IOException, MalformedModelException {
         boolean mapLocation = false;
+        boolean freeze = false;
+        boolean optimizeForInference = false;
+        String[] preservedAttrs = Utils.EMPTY_ARRAY;
+        String[] preservedMethods = Utils.EMPTY_ARRAY;
         if (options != null) {
-            mapLocation = Boolean.parseBoolean((String) options.get("mapLocation"));
+            mapLocation = parseBooleanOption(options, "mapLocation");
+            freeze = parseBooleanOption(options, "freeze");
+            optimizeForInference = parseBooleanOption(options, "optimizeForInference");
+            preservedAttrs = parseCsvOption(options, "preservedAttrs");
+            preservedMethods = parseCsvOption(options, "preservedMethods");
         }
-        load(modelStream, mapLocation);
+        loadStream(
+                modelStream,
+                mapLocation,
+                freeze,
+                optimizeForInference,
+                preservedAttrs,
+                preservedMethods);
     }
 
     /**
@@ -140,11 +173,29 @@ public class PtModel extends BaseModel {
      */
     public void load(InputStream modelStream, boolean mapLocation)
             throws IOException, MalformedModelException {
+        loadStream(modelStream, mapLocation, false, false, Utils.EMPTY_ARRAY, Utils.EMPTY_ARRAY);
+    }
+
+    private void loadStream(
+            InputStream modelStream,
+            boolean mapLocation,
+            boolean freeze,
+            boolean optimizeForInference,
+            String[] preservedAttrs,
+            String[] preservedMethods)
+            throws IOException, MalformedModelException {
         wasLoaded = true;
         if (block == null) {
             modelDir = Files.createTempDirectory("pt-model");
             modelDir.toFile().deleteOnExit();
             block = JniUtils.loadModule((PtNDManager) manager, modelStream, mapLocation, false);
+
+            applyInferenceOptimizations(
+                    (PtSymbolBlock) block,
+                    freeze,
+                    optimizeForInference,
+                    preservedAttrs,
+                    preservedMethods);
 
             /*
              * By default, the parameters are frozen, since the previous version before adding this
@@ -226,6 +277,41 @@ public class PtModel extends BaseModel {
             return ret.toArray(Utils.EMPTY_ARRAY);
         } catch (IOException e) {
             throw new AssertionError("Failed list files", e);
+        }
+    }
+
+    private static boolean parseBooleanOption(Map<String, ?> options, String key) {
+        Object val = options.get(key);
+        return val != null && Boolean.parseBoolean(val.toString());
+    }
+
+    private static String[] parseCsvOption(Map<String, ?> options, String key) {
+        Object val = options.get(key);
+        if (val == null) {
+            return Utils.EMPTY_ARRAY;
+        }
+        String raw = val.toString().trim();
+        if (raw.isEmpty()) {
+            return Utils.EMPTY_ARRAY;
+        }
+        String[] parts = raw.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            parts[i] = parts[i].trim();
+        }
+        return parts;
+    }
+
+    private static void applyInferenceOptimizations(
+            PtSymbolBlock ptBlock,
+            boolean freeze,
+            boolean optimizeForInference,
+            String[] preservedAttrs,
+            String[] preservedMethods) {
+        if (freeze) {
+            JniUtils.freezeModule(ptBlock, preservedAttrs);
+        }
+        if (optimizeForInference) {
+            JniUtils.optimizeForInference(ptBlock, preservedMethods);
         }
     }
 }

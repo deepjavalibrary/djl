@@ -19,8 +19,11 @@ import ai.djl.inference.Predictor;
 import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDList;
 import ai.djl.ndarray.types.Shape;
+import ai.djl.pytorch.engine.PtSymbolBlock;
+import ai.djl.pytorch.jni.JniUtils;
 import ai.djl.repository.zoo.Criteria;
 import ai.djl.repository.zoo.ZooModel;
+import ai.djl.testing.Assertions;
 import ai.djl.testing.TestRequirements;
 import ai.djl.training.util.ProgressBar;
 import ai.djl.translate.NoopTranslator;
@@ -30,8 +33,12 @@ import org.testng.Assert;
 import org.testng.annotations.Test;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 public class PtModelTest {
 
@@ -62,6 +69,107 @@ public class PtModelTest {
             Assert.assertEquals(softMax, "true");
             String value = zooModel.getProperty("something", "N/A");
             Assert.assertEquals(value, "N/A");
+        }
+    }
+
+    /**
+     * Verifies opt-in TorchScript {@code freeze} and {@code optimizeForInference} load options
+     * (from file, from {@link InputStream}, and via {@link JniUtils} directly) fold module
+     * parameters into constants, match baseline ResNet18 predictions numerically, and reject
+     * conflicting {@code trainParam=true}.
+     */
+    @Test
+    public void testFreezeAndOptimizeForInference()
+            throws IOException, TranslateException, ModelException {
+        TestRequirements.notMacX86();
+
+        Criteria<NDList, NDList> criteria =
+                Criteria.builder()
+                        .setTypes(NDList.class, NDList.class)
+                        .optModelUrls("djl://ai.djl.pytorch/resnet/0.0.1/traced_resnet18")
+                        .optProgress(new ProgressBar())
+                        .build();
+        try (ZooModel<NDList, NDList> baselineModel = criteria.loadModel();
+                Predictor<NDList, NDList> basePredictor =
+                        baselineModel.newPredictor(new NoopTranslator())) {
+            Path modelDir = baselineModel.getModelPath();
+            Path modelFile = modelDir.resolve("traced_resnet18.pt");
+            Assert.assertTrue(baselineModel.getBlock().getParameters().size() > 0);
+
+            NDArray input = baselineModel.getNDManager().ones(new Shape(1, 3, 224, 224));
+            NDArray expected = basePredictor.predict(new NDList(input)).singletonOrThrow();
+
+            // 1. File load with freeze=true
+            try (Model frozen = Model.newInstance("traced_resnet18", Device.cpu())) {
+                frozen.load(
+                        modelDir, "traced_resnet18", Collections.singletonMap("freeze", "true"));
+                Assert.assertEquals(frozen.getBlock().getParameters().size(), 0);
+                try (Predictor<NDList, NDList> predictor =
+                        frozen.newPredictor(new NoopTranslator())) {
+                    NDArray in = frozen.getNDManager().ones(new Shape(1, 3, 224, 224));
+                    NDArray actual = predictor.predict(new NDList(in)).singletonOrThrow();
+                    Assertions.assertAlmostEquals(actual, expected, 1e-4, 1e-4);
+                }
+            }
+
+            // 2. File load with optimizeForInference=true
+            try (Model optimized = Model.newInstance("traced_resnet18", Device.cpu())) {
+                optimized.load(
+                        modelDir,
+                        "traced_resnet18",
+                        Collections.singletonMap("optimizeForInference", "true"));
+                Assert.assertEquals(optimized.getBlock().getParameters().size(), 0);
+                try (Predictor<NDList, NDList> predictor =
+                        optimized.newPredictor(new NoopTranslator())) {
+                    NDArray in = optimized.getNDManager().ones(new Shape(1, 3, 224, 224));
+                    NDArray actual = predictor.predict(new NDList(in)).singletonOrThrow();
+                    // Conv+BN fusion can shift float32 rounding slightly vs unfused execution
+                    Assertions.assertAlmostEquals(actual, expected, 1e-3, 1e-3);
+                }
+            }
+
+            // 3. Stream load with optimizeForInference=true
+            try (Model streamOpt = Model.newInstance("traced_resnet18_stream", Device.cpu());
+                    InputStream is = Files.newInputStream(modelFile)) {
+                streamOpt.load(is, Collections.singletonMap("optimizeForInference", "true"));
+                Assert.assertEquals(streamOpt.getBlock().getParameters().size(), 0);
+                try (Predictor<NDList, NDList> predictor =
+                        streamOpt.newPredictor(new NoopTranslator())) {
+                    NDArray in = streamOpt.getNDManager().ones(new Shape(1, 3, 224, 224));
+                    NDArray actual = predictor.predict(new NDList(in)).singletonOrThrow();
+                    Assertions.assertAlmostEquals(actual, expected, 1e-3, 1e-3);
+                }
+            }
+
+            // 4. Programmatic JniUtils.optimizeForInference on an already-loaded block
+            try (Model prog = Model.newInstance("traced_resnet18", Device.cpu())) {
+                prog.load(modelDir, "traced_resnet18");
+                JniUtils.optimizeForInference((PtSymbolBlock) prog.getBlock());
+                try (Predictor<NDList, NDList> predictor =
+                        prog.newPredictor(new NoopTranslator())) {
+                    NDArray in = prog.getNDManager().ones(new Shape(1, 3, 224, 224));
+                    NDArray actual = predictor.predict(new NDList(in)).singletonOrThrow();
+                    Assertions.assertAlmostEquals(actual, expected, 1e-3, 1e-3);
+                }
+            }
+
+            // 5. Reject conflicting trainParam=true + optimizeForInference=true / freeze=true
+            Map<String, String> conflictOpt = new HashMap<>();
+            conflictOpt.put("trainParam", "true");
+            conflictOpt.put("optimizeForInference", "true");
+            try (Model bad = Model.newInstance("traced_resnet18", Device.cpu())) {
+                Assert.assertThrows(
+                        IllegalArgumentException.class,
+                        () -> bad.load(modelDir, "traced_resnet18", conflictOpt));
+            }
+            Map<String, String> conflictFreeze = new HashMap<>();
+            conflictFreeze.put("trainParam", "true");
+            conflictFreeze.put("freeze", "true");
+            try (Model bad = Model.newInstance("traced_resnet18", Device.cpu())) {
+                Assert.assertThrows(
+                        IllegalArgumentException.class,
+                        () -> bad.load(modelDir, "traced_resnet18", conflictFreeze));
+            }
         }
     }
 }
