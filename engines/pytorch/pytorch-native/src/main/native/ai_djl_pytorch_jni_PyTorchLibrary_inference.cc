@@ -19,6 +19,11 @@
 #include <c10/cuda/CUDAStream.h>
 #endif
 
+#include <algorithm>
+#include <istream>
+#include <streambuf>
+#include <vector>
+
 #include "ai_djl_pytorch_jni_PyTorchLibrary.h"
 #include "djl_pytorch_jni_exception.h"
 #include "djl_pytorch_utils.h"
@@ -87,6 +92,43 @@ Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleLoad__Ljava_lang_String_2_3IZ_3Ljav
   API_END_RETURN()
 }
 
+namespace {
+
+class MemoryStreambuf : public std::streambuf {
+ public:
+  MemoryStreambuf(char* data, size_t size) { setg(data, data, data + size); }
+
+ protected:
+  pos_type seekoff(off_type off, std::ios_base::seekdir dir, std::ios_base::openmode which) override {
+    if (!(which & std::ios_base::in)) {
+      return pos_type(off_type(-1));
+    }
+    const off_type len = egptr() - eback();
+    off_type base = 0;
+    if (dir == std::ios_base::beg) {
+      base = 0;
+    } else if (dir == std::ios_base::cur) {
+      base = gptr() - eback();
+    } else if (dir == std::ios_base::end) {
+      base = len;
+    } else {
+      return pos_type(off_type(-1));
+    }
+    if (off < -base || off > len - base) {
+      return pos_type(off_type(-1));
+    }
+    const off_type pos = base + off;
+    setg(eback(), eback() + pos, egptr());
+    return pos_type(pos);
+  }
+
+  pos_type seekpos(pos_type pos, std::ios_base::openmode which) override {
+    return seekoff(off_type(pos), std::ios_base::beg, which);
+  }
+};
+
+}  // namespace
+
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleLoad__Ljava_io_InputStream_2_3IZ_3BJ(
     JNIEnv* env, jobject jthis, jobject jis, jintArray jarray, jboolean jmap_location, jbyteArray arr, jlong size) {
   API_BEGIN()
@@ -96,36 +138,51 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleLoad__Ljava
     return -1;
   }
   jmethodID method_id = env->GetMethodID(is_class, "read", "([BII)I");
+  env->DeleteLocalRef(is_class);
   if (method_id == nullptr) {
     env->ThrowNew(ENGINE_EXCEPTION_CLASS, "The read method in InputStream is not found");
     return -1;
   }
-  std::ostringstream os;
-  int len = env->GetArrayLength(arr);
-  jbyte* data;
+  const jint buf_len = env->GetArrayLength(arr);
+  std::vector<char> buffer;
+  if (size > 0) {
+    buffer.reserve(static_cast<size_t>(size));
+  }
   if (size != -1) {
-    for (; size > 0; size -= len) {
-      if (size < len) {
-        len = size;
+    jlong remaining = size;
+    while (remaining > 0) {
+      const jint to_read = (remaining < buf_len) ? static_cast<jint>(remaining) : buf_len;
+      const jint bytes_read = env->CallIntMethod(jis, method_id, arr, 0, to_read);
+      if (env->ExceptionCheck()) {
+        return -1;
       }
-      env->CallIntMethod(jis, method_id, arr, 0, len);
-      data = env->GetByteArrayElements(arr, JNI_FALSE);
-      os.write(reinterpret_cast<char*>(data), len);
-      env->ReleaseByteArrayElements(arr, data, JNI_ABORT);
+      if (bytes_read <= 0) {
+        break;
+      }
+      const size_t old_size = buffer.size();
+      buffer.resize(old_size + static_cast<size_t>(bytes_read));
+      env->GetByteArrayRegion(arr, 0, bytes_read, reinterpret_cast<jbyte*>(buffer.data() + old_size));
+      remaining -= bytes_read;
     }
   } else {
-    int available = 0;
-    while (available != -1) {
-      available = env->CallIntMethod(jis, method_id, arr, 0, len);
-      if (available != -1) {
-        data = env->GetByteArrayElements(arr, JNI_FALSE);
-        os.write(reinterpret_cast<char*>(data), available);
-        env->ReleaseByteArrayElements(arr, data, JNI_ABORT);
+    while (true) {
+      const jint bytes_read = env->CallIntMethod(jis, method_id, arr, 0, buf_len);
+      if (env->ExceptionCheck()) {
+        return -1;
+      }
+      if (bytes_read == -1) {
+        break;
+      }
+      if (bytes_read > 0) {
+        const size_t old_size = buffer.size();
+        buffer.resize(old_size + static_cast<size_t>(bytes_read));
+        env->GetByteArrayRegion(arr, 0, bytes_read, reinterpret_cast<jbyte*>(buffer.data() + old_size));
       }
     }
   }
 
-  std::istringstream in(os.str());
+  MemoryStreambuf mem_buf(buffer.data(), buffer.size());
+  std::istream in(&mem_buf);
   const torch::Device device = utils::GetDeviceFromJDevice(env, jarray);
   torch::jit::script::Module module;
   if (jmap_location) {
@@ -134,7 +191,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleLoad__Ljava
     module = torch::jit::load(in);
     module.to(device);
   }
-  auto* module_ptr = new torch::jit::script::Module(module);
+  auto* module_ptr = new torch::jit::script::Module(std::move(module));
   return reinterpret_cast<uintptr_t>(module_ptr);
   API_END_RETURN()
 }
@@ -149,13 +206,14 @@ JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleWrite(
 #endif
   std::ostringstream stream;
   module_ptr->save(stream);
-  auto str = stream.str();
+  const std::string str = stream.str();
   jclass os_class = env->GetObjectClass(jos);
   if (os_class == nullptr) {
     env->ThrowNew(NULL_PTR_EXCEPTION_CLASS, "Java OutputStream class is not found");
     return;
   }
   jmethodID method_id = env->GetMethodID(os_class, "write", "([BII)V");
+  env->DeleteLocalRef(os_class);
   if (method_id == nullptr) {
     env->ThrowNew(ENGINE_EXCEPTION_CLASS, "The write method in OutputStream is not found");
     return;
@@ -165,23 +223,26 @@ JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleWrite(
     int64_t length = str.size();
     char bytes[8];
     for (int i = 0; i < 8; i++) {
-      bytes[i] = static_cast<int>(length >> (56 - 8 * i) & 0XFF);
+      bytes[i] = static_cast<char>((length >> (56 - 8 * i)) & 0XFF);
     }
-    env->SetByteArrayRegion(jbytes, 0, 8, (jbyte*) bytes);
+    env->SetByteArrayRegion(jbytes, 0, 8, reinterpret_cast<const jbyte*>(bytes));
     env->CallVoidMethod(jos, method_id, jbytes, 0, 8);
+    env->DeleteLocalRef(jbytes);
+    if (env->ExceptionCheck()) {
+      return;
+    }
   }
-  int len = env->GetArrayLength(arr);
-  int i = 0;
-  for (; i + len < str.length(); i += len) {
-    auto substr = str.substr(i, i + len);
-    env->SetByteArrayRegion(arr, 0, len, (jbyte*) substr.c_str());
-    env->CallVoidMethod(jos, method_id, arr, 0, len);
-  }
-  auto last_len = str.length() - i;
-  if (last_len > 0) {
-    auto substr = str.substr(i, last_len);
-    env->SetByteArrayRegion(arr, 0, last_len, (jbyte*) substr.c_str());
-    env->CallVoidMethod(jos, method_id, arr, 0, last_len);
+  const auto len = static_cast<size_t>(env->GetArrayLength(arr));
+  TORCH_CHECK(len > 0, "Output buffer array must not be empty");
+  size_t i = 0;
+  while (i < str.size()) {
+    const auto chunk = static_cast<jsize>(std::min(len, str.size() - i));
+    env->SetByteArrayRegion(arr, 0, chunk, reinterpret_cast<const jbyte*>(str.data() + i));
+    env->CallVoidMethod(jos, method_id, arr, 0, chunk);
+    if (env->ExceptionCheck()) {
+      return;
+    }
+    i += static_cast<size_t>(chunk);
   }
   API_END()
 }
@@ -221,13 +282,16 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleRunMethod(J
     jboolean jinference_separate_cuda_stream) {
   API_BEGIN()
   auto* module_ptr = reinterpret_cast<torch::jit::script::Module*>(module_handle);
-  size_t len = env->GetArrayLength(jivalue_ptrs);
+  const auto len = static_cast<size_t>(env->GetArrayLength(jivalue_ptrs));
   auto method_name = djl::utils::jni::GetStringFromJString(env, jmethod_name);
-  jlong* jptrs = env->GetLongArrayElements(jivalue_ptrs, JNI_FALSE);
+  utils::StackArray<jlong, 64> jptrs(len);
+  if (len > 0) {
+    env->GetLongArrayRegion(jivalue_ptrs, 0, static_cast<jsize>(len), jptrs.data());
+  }
   std::vector<torch::IValue> inputs;
   inputs.reserve(len);
-  for (auto i = 0; i < len; ++i) {
-    inputs.emplace_back(*reinterpret_cast<torch::IValue*>(jptrs[i]));
+  for (size_t i = 0; i < len; ++i) {
+    inputs.emplace_back(*reinterpret_cast<const torch::IValue*>(jptrs[i]));
   }
   torch::IValue output = [&]() {
     if (jis_train) {
@@ -244,8 +308,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleRunMethod(J
 #endif
     return module_ptr->get_method(method_name)(std::move(inputs));
   }();
-  env->ReleaseLongArrayElements(jivalue_ptrs, jptrs, djl::utils::jni::RELEASE_MODE);
-  const auto* result_ptr = new torch::IValue(output);
+  const auto* result_ptr = new torch::IValue(std::move(output));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
 }

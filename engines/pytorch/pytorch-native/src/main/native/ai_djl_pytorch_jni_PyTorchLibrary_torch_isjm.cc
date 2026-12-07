@@ -22,7 +22,7 @@
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchReshape(
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jshape) {
   API_BEGIN()
-  const auto shape_vec = djl::utils::jni::GetVecFromJLongArray(env, jshape);
+  const utils::StackInt64Array shape_vec(env, jshape);
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
   const auto* result_ptr = new torch::Tensor(tensor_ptr->reshape(shape_vec));
   return reinterpret_cast<uintptr_t>(result_ptr);
@@ -60,7 +60,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchRot90(
     JNIEnv* env, jobject jthis, jlong jhandle, jlong jk, jlongArray jdims) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  auto vec = djl::utils::jni::GetVecFromJLongArray(env, jdims);
+  const utils::StackInt64Array vec(env, jdims);
   const auto* result_ptr = new torch::Tensor(tensor_ptr->rot90(jk, vec));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -69,7 +69,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchRot90(
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchExpand(
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jshape) {
   API_BEGIN()
-  const auto shape_vec = djl::utils::jni::GetVecFromJLongArray(env, jshape);
+  const utils::StackInt64Array shape_vec(env, jshape);
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
   const auto* result_ptr = new torch::Tensor(tensor_ptr->expand(shape_vec));
   return reinterpret_cast<uintptr_t>(result_ptr);
@@ -79,7 +79,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchExpand(
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchStack(
     JNIEnv* env, jobject jthis, jlongArray jhandles, jlong jdim) {
   API_BEGIN()
-  const std::vector<torch::Tensor> tensor_vec = djl::utils::jni::GetObjectVecFromJHandles<torch::Tensor>(env, jhandles);
+  const std::vector<torch::Tensor> tensor_vec = utils::GetObjectVecFromJHandles<torch::Tensor>(env, jhandles);
   const torch::Tensor* result_ptr = new torch::Tensor(torch::stack(tensor_vec, jdim));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -88,7 +88,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchStack(
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchCat(
     JNIEnv* env, jobject jthis, jlongArray jhandles, jlong jdim) {
   API_BEGIN()
-  const std::vector<torch::Tensor> tensor_vec = djl::utils::jni::GetObjectVecFromJHandles<torch::Tensor>(env, jhandles);
+  const std::vector<torch::Tensor> tensor_vec = utils::GetObjectVecFromJHandles<torch::Tensor>(env, jhandles);
   const torch::Tensor* result_ptr = new torch::Tensor(torch::cat(tensor_vec, jdim));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -99,7 +99,7 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchSplit__
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
   std::vector<torch::Tensor> tensors = tensor_ptr->split(jsize, jdim);
-  return djl::utils::jni::GetPtrArrayFromContainer<std::vector<torch::Tensor>, torch::Tensor>(env, tensors);
+  return utils::ToJLongPtrArrayMove<torch::Tensor>(env, std::move(tensors));
   API_END_RETURN()
 }
 
@@ -107,9 +107,9 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchSplit__
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jindices, jlong jdim) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> indices = djl::utils::jni::GetVecFromJLongArray(env, jindices);
+  const utils::StackInt64Array indices(env, jindices);
   std::vector<torch::Tensor> tensors = tensor_ptr->split_with_sizes(indices, jdim);
-  return djl::utils::jni::GetPtrArrayFromContainer<std::vector<torch::Tensor>, torch::Tensor>(env, tensors);
+  return utils::ToJLongPtrArrayMove<torch::Tensor>(env, std::move(tensors));
   API_END_RETURN()
 }
 
@@ -117,7 +117,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchPermute(
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jdims) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> dims = djl::utils::jni::GetVecFromJLongArray(env, jdims);
+  const utils::StackInt64Array dims(env, jdims);
   const auto* result_ptr = new torch::Tensor(tensor_ptr->permute(dims));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -127,7 +127,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchFlip(
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jdims) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> dims = djl::utils::jni::GetVecFromJLongArray(env, jdims);
+  const utils::StackInt64Array dims(env, jdims);
   const auto* result_ptr = new torch::Tensor(tensor_ptr->flip(dims));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -146,7 +146,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchRepeat(
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jrepeats) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> repeats = djl::utils::jni::GetVecFromJLongArray(env, jrepeats);
+  const utils::StackInt64Array repeats(env, jrepeats);
   const torch::Tensor* result_ptr = new torch::Tensor(tensor_ptr->repeat(repeats));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -183,13 +183,13 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchUnique(
   } else {
     output_tuple = at::unique_dim(*tensor_ptr, jdim, jsorted, jreturn_inverse, jreturn_counts);
   }
-  std::vector<jlong> jptrs;
-  jptrs.push_back(reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<0>(output_tuple))));
-  jptrs.push_back(reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<1>(output_tuple))));
-  jptrs.push_back(reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<2>(output_tuple))));
+  jlong jptrs[3] = {
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<0>(output_tuple))))),
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<1>(output_tuple))))),
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<2>(output_tuple)))))};
   // Convert to jlongArray
-  jlongArray jarray = env->NewLongArray(jptrs.size());
-  env->SetLongArrayRegion(jarray, 0, jptrs.size(), jptrs.data());
+  jlongArray jarray = env->NewLongArray(3);
+  env->SetLongArrayRegion(jarray, 0, 3, jptrs);
   return jarray;
   API_END_RETURN()
 }
@@ -198,8 +198,8 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchRoll(
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jshifts, jlongArray jdims) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> shifts = djl::utils::jni::GetVecFromJLongArray(env, jshifts);
-  const std::vector<int64_t> dims = djl::utils::jni::GetVecFromJLongArray(env, jdims);
+  const utils::StackInt64Array shifts(env, jshifts);
+  const utils::StackInt64Array dims(env, jdims);
   const torch::Tensor* result_ptr = new torch::Tensor(tensor_ptr->roll(shifts, dims));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()

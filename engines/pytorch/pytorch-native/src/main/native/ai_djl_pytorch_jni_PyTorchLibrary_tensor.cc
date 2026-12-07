@@ -74,7 +74,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchTo(
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
   const auto device = utils::GetDeviceFromJDevice(env, jdevice);
   auto result = tensor_ptr->to(device, utils::GetScalarTypeFromDType(jdtype), false);
-  const auto* result_ptr = new torch::Tensor(result);
+  const auto* result_ptr = new torch::Tensor(std::move(result));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
 }
@@ -92,11 +92,12 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchGetItem__J_3
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jindices) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  std::vector<int64_t> vec = djl::utils::jni::GetVecFromJLongArray(env, jindices);
+  const utils::StackInt64Array vec(env, jindices);
   std::vector<torch::indexing::TensorIndex> indices;
   indices.reserve(vec.size());
-  std::transform(vec.begin(), vec.end(), std::back_inserter(indices),
-      [](int64_t index) { return torch::indexing::TensorIndex{index}; });
+  for (size_t i = 0; i < vec.size(); ++i) {
+    indices.emplace_back(vec[i]);
+  }
   const auto* result_ptr = new torch::Tensor(tensor_ptr->index(indices));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -197,10 +198,10 @@ JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchIndexPut(JNIE
 JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchIndexAdvPut(
     JNIEnv* env, jobject jthis, jlong jhandle, jlong jtorch_index_handle, jlong jdata_handle) {
   API_BEGIN()
-  const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
+  auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
   const auto* data_ptr = reinterpret_cast<torch::Tensor*>(jdata_handle);
   auto* index_ptr = reinterpret_cast<std::vector<torch::indexing::TensorIndex>*>(jtorch_index_handle);
-  ((torch::Tensor) *tensor_ptr).index_put_(*index_ptr, *data_ptr);
+  tensor_ptr->index_put_(*index_ptr, *data_ptr);
   API_END()
 }
 
@@ -211,7 +212,8 @@ JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchSet(
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
   torch::ArrayRef<int64_t> sizes = tensor_ptr->sizes();
   // from_blob() and DataPtr() below take the buffer address without validating its extent
-  void* address = utils::GetValidatedDirectBufferAddress(env, jbuffer, sizes, tensor_ptr->dtype().itemsize());
+  int64_t nbytes = 0;
+  void* address = utils::GetValidatedDirectBufferAddress(env, jbuffer, sizes, tensor_ptr->dtype().itemsize(), &nbytes);
   // the jbuffer is on the CPU. Although storage can specify GPU device,
   // it still doesn't move the data to GPU for us. So we
   // handle the gpu case explicitly here
@@ -223,8 +225,7 @@ JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchSet(
     return;
   }
   std::vector<int64_t> strides = at::detail::defaultStrides(sizes);
-  torch::Storage storage(torch::Storage::use_byte_size_t(),
-      at::detail::computeStorageNbytes(sizes, strides, tensor_ptr->dtype().itemsize()),
+  torch::Storage storage(torch::Storage::use_byte_size_t(), static_cast<size_t>(nbytes),
       torch::DataPtr(address, tensor_ptr->device()),
       /*allocator=*/nullptr,
       /*resizable=*/false);
@@ -307,16 +308,25 @@ JNIEXPORT jbyteArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchDataPtr
     JNIEnv* env, jobject jthis, jlong jhandle) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  // sparse and mkldnn are required to be converted to dense to access data ptr
-  auto tensor = (tensor_ptr->is_sparse() || tensor_ptr->is_mkldnn()) ? tensor_ptr->to_dense() : *tensor_ptr;
-  tensor = (tensor.is_contiguous()) ? tensor : tensor.contiguous();
-  size_t nbytes = tensor.nbytes();
+  torch::Tensor tmp;
+  const torch::Tensor* src = tensor_ptr;
+  if (tensor_ptr->is_sparse() || tensor_ptr->is_mkldnn()) {
+    tmp = tensor_ptr->to_dense();
+    if (!tmp.is_contiguous()) {
+      tmp = tmp.contiguous();
+    }
+    src = &tmp;
+  } else if (!tensor_ptr->is_contiguous()) {
+    tmp = tensor_ptr->contiguous();
+    src = &tmp;
+  }
+  size_t nbytes = src->nbytes();
   if (nbytes > 0x7fffffff) {
     env->ThrowNew(ENGINE_EXCEPTION_CLASS, "toByteBuffer() is not supported for large tensor");
     return env->NewByteArray(0);
   }
   jbyteArray result = env->NewByteArray(nbytes);
-  env->SetByteArrayRegion(result, 0, nbytes, static_cast<const jbyte*>(tensor.data_ptr()));
+  env->SetByteArrayRegion(result, 0, nbytes, static_cast<const jbyte*>(src->data_ptr()));
   return result;
   API_END_RETURN()
 }
@@ -362,8 +372,10 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchToContiguous
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
   // sparse and mkldnn are required to be converted to dense to access data ptr
   auto tensor = (tensor_ptr->is_sparse() || tensor_ptr->is_mkldnn()) ? tensor_ptr->to_dense() : *tensor_ptr;
-  tensor = (tensor.is_contiguous()) ? tensor : tensor.contiguous();
-  const auto* result_ptr = new torch::Tensor(tensor);
+  if (!tensor.is_contiguous()) {
+    tensor = tensor.contiguous();
+  }
+  const auto* result_ptr = new torch::Tensor(std::move(tensor));
   return reinterpret_cast<jlong>(result_ptr);
   API_END_RETURN()
 }
@@ -430,10 +442,11 @@ JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchAttachGrad(
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchGrad(JNIEnv* env, jobject jthis, jlong jhandle) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const auto* result_ptr = new torch::Tensor(tensor_ptr->grad());
-  if (!tensor_ptr->grad().defined()) {
+  const auto& grad = tensor_ptr->grad();
+  if (!grad.defined()) {
     return djl::utils::jni::NULL_PTR;
   }
+  const auto* result_ptr = new torch::Tensor(grad);
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
 }

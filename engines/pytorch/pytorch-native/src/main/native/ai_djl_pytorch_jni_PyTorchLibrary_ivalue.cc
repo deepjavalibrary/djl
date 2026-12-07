@@ -53,8 +53,8 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromDouble(
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromString(
     JNIEnv* env, jobject jthis, jstring jvalue) {
   API_BEGIN()
-  const std::string value = djl::utils::jni::GetStringFromJString(env, jvalue);
-  const auto* ivalue_ptr = new torch::IValue(value);
+  std::string value = djl::utils::jni::GetStringFromJString(env, jvalue);
+  const auto* ivalue_ptr = new torch::IValue(std::move(value));
   return reinterpret_cast<uintptr_t>(ivalue_ptr);
   API_END_RETURN()
 }
@@ -62,15 +62,17 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromString(
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromBoolList(
     JNIEnv* env, jobject jthis, jbooleanArray jvalues) {
   API_BEGIN()
-  jsize len = env->GetArrayLength(jvalues);
-  jboolean* jptrs = env->GetBooleanArrayElements(jvalues, JNI_FALSE);
+  const auto len = static_cast<size_t>(env->GetArrayLength(jvalues));
+  utils::StackArray<jboolean, 64> jptrs(len);
+  if (len > 0) {
+    env->GetBooleanArrayRegion(jvalues, 0, static_cast<jsize>(len), jptrs.data());
+  }
   torch::List<bool> list;
   list.reserve(len);
   for (size_t i = 0; i < len; ++i) {
     list.emplace_back(jptrs[i]);
   }
-  env->ReleaseBooleanArrayElements(jvalues, jptrs, JNI_ABORT);
-  const auto* ivalue_ptr = new torch::IValue(list);
+  const auto* ivalue_ptr = new torch::IValue(std::move(list));
   return reinterpret_cast<uintptr_t>(ivalue_ptr);
   API_END_RETURN()
 }
@@ -78,15 +80,17 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromBoolLis
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromLongList(
     JNIEnv* env, jobject jthis, jlongArray jvalues) {
   API_BEGIN()
-  jsize len = env->GetArrayLength(jvalues);
-  jlong* jptrs = env->GetLongArrayElements(jvalues, JNI_FALSE);
+  const auto len = static_cast<size_t>(env->GetArrayLength(jvalues));
+  utils::StackArray<jlong, 64> jptrs(len);
+  if (len > 0) {
+    env->GetLongArrayRegion(jvalues, 0, static_cast<jsize>(len), jptrs.data());
+  }
   torch::List<int64_t> list;
   list.reserve(len);
   for (size_t i = 0; i < len; ++i) {
     list.emplace_back(jptrs[i]);
   }
-  env->ReleaseLongArrayElements(jvalues, jptrs, JNI_ABORT);
-  const auto* ivalue_ptr = new torch::IValue(list);
+  const auto* ivalue_ptr = new torch::IValue(std::move(list));
   return reinterpret_cast<uintptr_t>(ivalue_ptr);
   API_END_RETURN()
 }
@@ -94,15 +98,17 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromLongLis
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromDoubleList(
     JNIEnv* env, jobject jthis, jdoubleArray jvalues) {
   API_BEGIN()
-  jsize len = env->GetArrayLength(jvalues);
-  jdouble* jptrs = env->GetDoubleArrayElements(jvalues, JNI_FALSE);
+  const auto len = static_cast<size_t>(env->GetArrayLength(jvalues));
+  utils::StackArray<jdouble, 64> jptrs(len);
+  if (len > 0) {
+    env->GetDoubleArrayRegion(jvalues, 0, static_cast<jsize>(len), jptrs.data());
+  }
   torch::List<double> list;
   list.reserve(len);
   for (size_t i = 0; i < len; ++i) {
     list.emplace_back(jptrs[i]);
   }
-  env->ReleaseDoubleArrayElements(jvalues, jptrs, JNI_ABORT);
-  const auto* ivalue_ptr = new torch::IValue(list);
+  const auto* ivalue_ptr = new torch::IValue(std::move(list));
   return reinterpret_cast<uintptr_t>(ivalue_ptr);
   API_END_RETURN()
 }
@@ -110,15 +116,17 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromDoubleL
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromTensorList(
     JNIEnv* env, jobject jthis, jlongArray jvalues) {
   API_BEGIN()
-  jsize len = env->GetArrayLength(jvalues);
-  jlong* jptrs = env->GetLongArrayElements(jvalues, JNI_FALSE);
+  const auto len = static_cast<size_t>(env->GetArrayLength(jvalues));
+  utils::StackArray<jlong, 64> jptrs(len);
+  if (len > 0) {
+    env->GetLongArrayRegion(jvalues, 0, static_cast<jsize>(len), jptrs.data());
+  }
   torch::List<torch::Tensor> list;
   list.reserve(len);
   for (size_t i = 0; i < len; ++i) {
-    list.emplace_back(*reinterpret_cast<torch::Tensor*>(jptrs[i]));
+    list.emplace_back(*reinterpret_cast<const torch::Tensor*>(jptrs[i]));
   }
-  env->ReleaseLongArrayElements(jvalues, jptrs, JNI_ABORT);
-  const auto* ivalue_ptr = new torch::IValue(list);
+  const auto* ivalue_ptr = new torch::IValue(std::move(list));
   return reinterpret_cast<uintptr_t>(ivalue_ptr);
   API_END_RETURN()
 }
@@ -126,16 +134,18 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromTensorL
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromList(
     JNIEnv* env, jobject jthis, jlongArray jvalues) {
   API_BEGIN()
-  jsize len = env->GetArrayLength(jvalues);
-  jlong* jptrs = env->GetLongArrayElements(jvalues, JNI_FALSE);
+  const auto len = static_cast<size_t>(env->GetArrayLength(jvalues));
+  utils::StackArray<jlong, 64> jptrs(len);
+  if (len > 0) {
+    env->GetLongArrayRegion(jvalues, 0, static_cast<jsize>(len), jptrs.data());
+  }
   auto* head = reinterpret_cast<torch::IValue*>(jptrs[0]);
   c10::impl::GenericList list{c10::unshapedType(head->type())};
   list.reserve(len);
   for (size_t i = 0; i < len; ++i) {
-    list.emplace_back(*reinterpret_cast<torch::IValue*>(jptrs[i]));
+    list.emplace_back(*reinterpret_cast<const torch::IValue*>(jptrs[i]));
   }
-  env->ReleaseLongArrayElements(jvalues, jptrs, JNI_ABORT);
-  const auto* ivalue_ptr = new torch::IValue{list};
+  const auto* ivalue_ptr = new torch::IValue{std::move(list)};
   return reinterpret_cast<uintptr_t>(ivalue_ptr);
   API_END_RETURN()
 }
@@ -143,16 +153,18 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromList(
 JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueFromTuple(
     JNIEnv* env, jobject jthis, jlongArray jvalues) {
   API_BEGIN()
-  jsize len = env->GetArrayLength(jvalues);
-  jlong* jptrs = env->GetLongArrayElements(jvalues, JNI_FALSE);
+  const auto len = static_cast<size_t>(env->GetArrayLength(jvalues));
+  utils::StackArray<jlong, 64> jptrs(len);
+  if (len > 0) {
+    env->GetLongArrayRegion(jvalues, 0, static_cast<jsize>(len), jptrs.data());
+  }
   std::vector<torch::IValue> elements;
   elements.reserve(len);
-  for (auto i = 0; i < len; ++i) {
-    elements.emplace_back(*reinterpret_cast<torch::IValue*>(jptrs[i]));
+  for (size_t i = 0; i < len; ++i) {
+    elements.emplace_back(*reinterpret_cast<const torch::IValue*>(jptrs[i]));
   }
   c10::intrusive_ptr<c10::ivalue::Tuple> tuple = c10::ivalue::Tuple::create(std::move(elements));
-  env->ReleaseLongArrayElements(jvalues, jptrs, JNI_ABORT);
-  const auto* ivalue_ptr = new torch::IValue{tuple};
+  const auto* ivalue_ptr = new torch::IValue{std::move(tuple)};
   return reinterpret_cast<uintptr_t>(ivalue_ptr);
   API_END_RETURN()
 }
@@ -244,14 +256,16 @@ JNIEXPORT jbooleanArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToB
   API_BEGIN()
   auto* ivalue_ptr = reinterpret_cast<torch::IValue*>(jhandle);
   torch::List<bool> list = ivalue_ptr->toBoolList();
-  size_t len = list.size();
-  jbooleanArray jarray = env->NewBooleanArray(len);
-  std::vector<jboolean> jptrs;
-  jptrs.resize(len);
+  const size_t len = list.size();
+  jbooleanArray jarray = env->NewBooleanArray(static_cast<jsize>(len));
+  if (len == 0) {
+    return jarray;
+  }
+  utils::StackArray<jboolean, 64> jptrs(len);
   for (size_t i = 0; i < len; ++i) {
     jptrs[i] = list[i];
   }
-  env->SetBooleanArrayRegion(jarray, 0, len, jptrs.data());
+  env->SetBooleanArrayRegion(jarray, 0, static_cast<jsize>(len), jptrs.data());
   return jarray;
   API_END_RETURN()
 }
@@ -261,14 +275,16 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToLong
   API_BEGIN()
   auto* ivalue_ptr = reinterpret_cast<torch::IValue*>(jhandle);
   torch::List<int64_t> list = ivalue_ptr->toIntList();
-  size_t len = list.size();
-  jlongArray jarray = env->NewLongArray(len);
-  std::vector<jlong> jptrs;
-  jptrs.resize(len);
+  const size_t len = list.size();
+  jlongArray jarray = env->NewLongArray(static_cast<jsize>(len));
+  if (len == 0) {
+    return jarray;
+  }
+  utils::StackArray<jlong, 64> jptrs(len);
   for (size_t i = 0; i < len; ++i) {
     jptrs[i] = list[i];
   }
-  env->SetLongArrayRegion(jarray, 0, len, jptrs.data());
+  env->SetLongArrayRegion(jarray, 0, static_cast<jsize>(len), jptrs.data());
   return jarray;
   API_END_RETURN()
 }
@@ -278,14 +294,16 @@ JNIEXPORT jdoubleArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToDo
   API_BEGIN()
   auto* ivalue_ptr = reinterpret_cast<torch::IValue*>(jhandle);
   torch::List<double> list = ivalue_ptr->toDoubleList();
-  size_t len = list.size();
-  jdoubleArray jarray = env->NewDoubleArray(len);
-  std::vector<jdouble> jptrs;
-  jptrs.resize(len);
+  const size_t len = list.size();
+  jdoubleArray jarray = env->NewDoubleArray(static_cast<jsize>(len));
+  if (len == 0) {
+    return jarray;
+  }
+  utils::StackArray<jdouble, 64> jptrs(len);
   for (size_t i = 0; i < len; ++i) {
     jptrs[i] = list[i];
   }
-  env->SetDoubleArrayRegion(jarray, 0, len, jptrs.data());
+  env->SetDoubleArrayRegion(jarray, 0, static_cast<jsize>(len), jptrs.data());
   return jarray;
   API_END_RETURN()
 }
@@ -295,7 +313,7 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToTens
   API_BEGIN()
   auto* ivalue_ptr = reinterpret_cast<torch::IValue*>(jhandle);
   torch::List<torch::Tensor> tensor_list = ivalue_ptr->toTensorList();
-  return djl::utils::jni::GetPtrArrayFromContainer<torch::List<torch::Tensor>, torch::Tensor>(env, tensor_list);
+  return utils::ToJLongPtrArray<torch::Tensor>(env, tensor_list);
   API_END_RETURN()
 }
 
@@ -303,8 +321,7 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToIVal
     JNIEnv* env, jobject jthis, jlong jhandle) {
   API_BEGIN()
   auto* ivalue_ptr = reinterpret_cast<torch::IValue*>(jhandle);
-  torch::List<torch::IValue> ivalue_list = ivalue_ptr->toList();
-  return djl::utils::jni::GetPtrArrayFromContainer<torch::List<torch::IValue>, torch::IValue>(env, ivalue_list);
+  return utils::ToJLongPtrArray<torch::IValue>(env, ivalue_ptr->toListRef());
   API_END_RETURN()
 }
 
@@ -312,8 +329,7 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToIVal
     JNIEnv* env, jobject jthis, jlong jhandle) {
   API_BEGIN()
   auto* ivalue_ptr = reinterpret_cast<torch::IValue*>(jhandle);
-  std::vector<torch::IValue> ivalue_vec = ivalue_ptr->toTuple()->elements();
-  return djl::utils::jni::GetPtrArrayFromContainer<std::vector<torch::IValue>, torch::IValue>(env, ivalue_vec);
+  return utils::ToJLongPtrArray<torch::IValue>(env, ivalue_ptr->toTupleRef().elements());
   API_END_RETURN()
 }
 
@@ -322,10 +338,12 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToMap(
   API_BEGIN()
   auto* ivalue_ptr = reinterpret_cast<torch::IValue*>(jhandle);
   torch::Dict<torch::IValue, torch::IValue> dict = ivalue_ptr->toGenericDict();
-  size_t len = dict.size() * 2;
-  jlongArray jarray = env->NewLongArray(len);
-  std::vector<jlong> jptrs;
-  jptrs.resize(len);
+  const size_t len = dict.size() * 2;
+  jlongArray jarray = env->NewLongArray(static_cast<jsize>(len));
+  if (len == 0) {
+    return jarray;
+  }
+  utils::StackArray<jlong, 64> jptrs(len);
   size_t array_iter = 0;
   for (auto it = dict.begin(); it != dict.end(); ++it) {
     const auto* key_ptr = new torch::IValue(it->key());
@@ -333,7 +351,7 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToMap(
     const auto* value_ptr = new torch::IValue(it->value());
     jptrs[array_iter++] = reinterpret_cast<uintptr_t>(value_ptr);
   }
-  env->SetLongArrayRegion(jarray, 0, len, jptrs.data());
+  env->SetLongArrayRegion(jarray, 0, static_cast<jsize>(len), jptrs.data());
   return jarray;
   API_END_RETURN()
 }
