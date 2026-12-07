@@ -98,6 +98,9 @@ inline torch::ScalarType GetScalarTypeFromDType(jint dtype) {
   }
 }
 
+// Fixed-capacity stack buffer with transparent heap fallback for size > N.
+// Used with JNI Get*ArrayRegion/Set*ArrayRegion so common small-array calls avoid both
+// heap std::vector allocations and Get*ArrayElements GC-locker pinning.
 template <typename T, size_t N>
 class StackArray {
  public:
@@ -122,6 +125,8 @@ class StackArray {
   size_t size_;
 };
 
+// Stack-backed int64_t view populated directly from a jlongArray via GetLongArrayRegion
+// (guarded by sizeof(jlong) == sizeof(int64_t)), avoiding an intermediate std::vector for <= 8 dims.
 class StackInt64Array : public StackArray<int64_t, 8> {
  public:
   StackInt64Array(JNIEnv* env, jlongArray jarray) : StackArray<int64_t, 8>(env->GetArrayLength(jarray)) {

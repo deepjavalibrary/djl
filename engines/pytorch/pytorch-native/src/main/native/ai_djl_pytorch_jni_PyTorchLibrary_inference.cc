@@ -94,6 +94,9 @@ Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleLoad__Ljava_lang_String_2_3IZ_3Ljav
 
 namespace {
 
+// Non-owning, seekable std::streambuf over a contiguous byte buffer.
+// Allows torch::jit::load(std::istream&) (whose ZIP reader calls seekg/tellg) to read directly
+// from a single std::vector<char> without copying through ostringstream/istringstream.
 class MemoryStreambuf : public std::streambuf {
  public:
   MemoryStreambuf(char* data, size_t size) { setg(data, data, data + size); }
@@ -114,6 +117,7 @@ class MemoryStreambuf : public std::streambuf {
     } else {
       return pos_type(off_type(-1));
     }
+    // Check integer bounds before pointer arithmetic to avoid out-of-range pointer UB.
     if (off < -base || off > len - base) {
       return pos_type(off_type(-1));
     }

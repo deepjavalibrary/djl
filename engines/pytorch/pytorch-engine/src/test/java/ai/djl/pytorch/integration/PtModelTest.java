@@ -15,10 +15,16 @@ package ai.djl.pytorch.integration;
 import ai.djl.Device;
 import ai.djl.Model;
 import ai.djl.ModelException;
+import ai.djl.engine.EngineException;
 import ai.djl.inference.Predictor;
 import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDList;
 import ai.djl.ndarray.types.Shape;
+import ai.djl.pytorch.engine.PtNDArray;
+import ai.djl.pytorch.engine.PtNDManager;
+import ai.djl.pytorch.engine.PtSymbolBlock;
+import ai.djl.pytorch.jni.IValue;
+import ai.djl.pytorch.jni.IValueUtils;
 import ai.djl.repository.zoo.Criteria;
 import ai.djl.repository.zoo.ZooModel;
 import ai.djl.testing.TestRequirements;
@@ -29,7 +35,13 @@ import ai.djl.translate.TranslateException;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -62,6 +74,57 @@ public class PtModelTest {
             Assert.assertEquals(softMax, "true");
             String value = zooModel.getProperty("something", "N/A");
             Assert.assertEquals(value, "N/A");
+        }
+    }
+
+    /**
+     * Exercises multi-chunk (> 4 MiB) {@code moduleWrite}, {@code MemoryStreambuf} seekable stream
+     * loading, partial {@code InputStream.read()} handling when size is known, and exception
+     * unwinding in {@code moduleRunMethod}.
+     */
+    @Test
+    public void testSaveAndLoadParametersChunkedStream() throws IOException, ModelException {
+        TestRequirements.notMacX86();
+
+        Criteria<NDList, NDList> criteria =
+                Criteria.builder()
+                        .setTypes(NDList.class, NDList.class)
+                        .optModelUrls("djl://ai.djl.pytorch/resnet/0.0.1/traced_resnet18")
+                        .optProgress(new ProgressBar())
+                        .build();
+        try (ZooModel<NDList, NDList> zooModel = criteria.loadModel()) {
+            PtSymbolBlock original = (PtSymbolBlock) zooModel.getBlock();
+            PtNDManager manager = (PtNDManager) zooModel.getNDManager();
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (DataOutputStream dos = new DataOutputStream(baos)) {
+                original.saveParameters(dos);
+            }
+            byte[] serialized = baos.toByteArray();
+            // traced_resnet18 is ~45 MiB, well above the 4 MiB JNI chunk size.
+            Assert.assertTrue(serialized.length > 8 * 1024 * 1024);
+
+            // Cap each read() to 64 KiB so the native size-bounded loop must handle partial reads.
+            InputStream partialStream =
+                    new FilterInputStream(new ByteArrayInputStream(serialized)) {
+                        @Override
+                        public int read(byte[] b, int off, int len) throws IOException {
+                            return super.read(b, off, Math.min(len, 65536));
+                        }
+                    };
+            try (PtSymbolBlock reloaded = new PtSymbolBlock(manager)) {
+                try (DataInputStream dis = new DataInputStream(partialStream)) {
+                    reloaded.loadParameters(manager, dis);
+                }
+                try (PtNDArray input = (PtNDArray) manager.ones(new Shape(1, 3, 224, 224));
+                        IValue inVal = IValue.from(input);
+                        IValue outVal = reloaded.forward(inVal)) {
+                    Assert.assertEquals(outVal.toTensor(manager).getShape(), new Shape(1, 1000));
+                    Assert.assertThrows(
+                            EngineException.class,
+                            () -> IValueUtils.runMethod(reloaded, "nonexistent_method", inVal));
+                }
+            }
         }
     }
 }
