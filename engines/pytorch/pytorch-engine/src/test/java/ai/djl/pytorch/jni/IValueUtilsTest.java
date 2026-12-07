@@ -15,6 +15,7 @@ package ai.djl.pytorch.jni;
 import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDList;
 import ai.djl.ndarray.NDManager;
+import ai.djl.ndarray.types.DataType;
 import ai.djl.ndarray.types.Shape;
 import ai.djl.pytorch.engine.PtNDManager;
 import ai.djl.testing.TestRequirements;
@@ -191,6 +192,60 @@ public class IValueUtilsTest {
             Assert.assertEquals(result.getValue(), "get_text_feature");
 
             Arrays.stream(iValues).forEach(IValue::close);
+        }
+    }
+
+    @Test
+    public void testUnnamedAndPlainNamedInputs() {
+        TestRequirements.notMacX86();
+
+        try (PtNDManager manager = (PtNDManager) NDManager.newBaseManager()) {
+            // Unnamed positional fast path (0, 1, and 41 mixed-dtype tensors)
+            Pair<IValue[], String> empty = IValueUtils.getInputs(new NDList());
+            Assert.assertEquals(empty.getKey().length, 0);
+            Assert.assertEquals(empty.getValue(), "forward");
+
+            NDList pos41 = new NDList(41);
+            for (int i = 0; i < 41; i++) {
+                pos41.add(manager.ones(new Shape(1), i < 20 ? DataType.INT64 : DataType.FLOAT32));
+            }
+            Pair<IValue[], String> posResult = IValueUtils.getInputs(pos41);
+            try {
+                Assert.assertEquals(posResult.getKey().length, 41);
+                Assert.assertEquals(posResult.getValue(), "forward");
+                Assert.assertTrue(posResult.getKey()[0].isTensor());
+                Assert.assertTrue(posResult.getKey()[40].isTensor());
+            } finally {
+                for (IValue iv : posResult.getKey()) {
+                    iv.close();
+                }
+            }
+
+            // Plain names (skip regexes) + dotted name containing multiple dots (split on first)
+            NDArray plain = manager.ones(new Shape(1));
+            plain.setName("input0");
+            NDArray emptyName = manager.ones(new Shape(1));
+            emptyName.setName("");
+            NDArray dotted = manager.ones(new Shape(1));
+            dotted.setName("dict.a.b");
+            Pair<IValue[], String> mixed =
+                    IValueUtils.getInputs(new NDList(plain, emptyName, dotted));
+            try {
+                IValue[] ivs = mixed.getKey();
+                Assert.assertEquals(ivs.length, 3);
+                Assert.assertTrue(ivs[0].isTensor());
+                Assert.assertTrue(ivs[1].isTensor());
+                Assert.assertTrue(ivs[2].isMap());
+                Map<String, IValue> map = ivs[2].toIValueMap();
+                Assert.assertTrue(map.containsKey("a.b"));
+                for (IValue v : map.values()) {
+                    v.close();
+                }
+            } finally {
+                for (IValue iv : mixed.getKey()) {
+                    iv.close();
+                }
+            }
         }
     }
 }

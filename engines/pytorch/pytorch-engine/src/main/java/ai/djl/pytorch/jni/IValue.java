@@ -19,7 +19,6 @@ import ai.djl.pytorch.engine.PtNDArray;
 import ai.djl.pytorch.engine.PtNDManager;
 import ai.djl.util.NativeResource;
 
-import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -257,7 +256,10 @@ public class IValue extends NativeResource<Long> {
      * @return a new {@code IValue} of type {@code NDArray[]}
      */
     public static IValue listFrom(PtNDArray... list) {
-        long[] tensors = Arrays.stream(list).mapToLong(PtNDArray::getHandle).toArray();
+        long[] tensors = new long[list.length];
+        for (int i = 0; i < list.length; i++) {
+            tensors[i] = list[i].getHandle();
+        }
         return new IValue(PyTorchLibrary.LIB.iValueFromTensorList(tensors));
     }
 
@@ -271,7 +273,10 @@ public class IValue extends NativeResource<Long> {
         if (list.length == 0) {
             throw new IllegalArgumentException("Empty IValue list is not supported.");
         }
-        long[] tensors = Arrays.stream(list).mapToLong(IValue::getHandle).toArray();
+        long[] tensors = new long[list.length];
+        for (int i = 0; i < list.length; i++) {
+            tensors[i] = list[i].getHandle();
+        }
         return new IValue(PyTorchLibrary.LIB.iValueFromList(tensors));
     }
 
@@ -282,7 +287,10 @@ public class IValue extends NativeResource<Long> {
      * @return a new {@code IValue} of type {@code NDArray[]}
      */
     public static IValue tupleFrom(IValue... list) {
-        long[] tensors = Arrays.stream(list).mapToLong(IValue::getHandle).toArray();
+        long[] tensors = new long[list.length];
+        for (int i = 0; i < list.length; i++) {
+            tensors[i] = list[i].getHandle();
+        }
         return new IValue(PyTorchLibrary.LIB.iValueFromTuple(tensors));
     }
 

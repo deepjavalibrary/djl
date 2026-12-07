@@ -64,4 +64,39 @@ public class PtModelTest {
             Assert.assertEquals(value, "N/A");
         }
     }
+
+    @Test
+    public void testGraphOptimizerPropertyToggle()
+            throws IOException, TranslateException, ModelException {
+        TestRequirements.notMacX86();
+
+        Criteria<NDList, NDList> criteria =
+                Criteria.builder()
+                        .setTypes(NDList.class, NDList.class)
+                        .optModelUrls("djl://ai.djl.pytorch/resnet/0.0.1/traced_resnet18")
+                        .optProgress(new ProgressBar())
+                        .build();
+        String previous = System.getProperty("ai.djl.pytorch.graph_optimizer");
+        try (ZooModel<NDList, NDList> zooModel = criteria.loadModel();
+                Predictor<NDList, NDList> predictor = zooModel.newPredictor(new NoopTranslator())) {
+            NDArray array = zooModel.getNDManager().ones(new Shape(1, 3, 224, 224));
+            System.setProperty("ai.djl.pytorch.graph_optimizer", "false");
+            Assert.assertEquals(
+                    predictor.predict(new NDList(array)).singletonOrThrow().getShape(),
+                    new Shape(1, 1000));
+            Assert.assertEquals(
+                    predictor.predict(new NDList(array)).singletonOrThrow().getShape(),
+                    new Shape(1, 1000));
+            System.setProperty("ai.djl.pytorch.graph_optimizer", "true");
+            Assert.assertEquals(
+                    predictor.predict(new NDList(array)).singletonOrThrow().getShape(),
+                    new Shape(1, 1000));
+        } finally {
+            if (previous == null) {
+                System.clearProperty("ai.djl.pytorch.graph_optimizer");
+            } else {
+                System.setProperty("ai.djl.pytorch.graph_optimizer", previous);
+            }
+        }
+    }
 }
