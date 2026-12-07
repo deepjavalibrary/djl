@@ -97,6 +97,18 @@ public final class IValueUtils {
                         block.getHandle(), methodName, iValueHandles, false, CUDA_STREAM));
     }
 
+    private static int hashMapCapacity(int expectedSize) {
+        // Minimum initial capacity for HashMap's 0.75 load factor without rehashing
+        // (JDK 17 equivalent of HashMap.newHashMap).
+        return expectedSize + (expectedSize + 2) / 3;
+    }
+
+    private static Map<String, Integer> ensureIndexMap(Map<String, Integer> indexMap) {
+        // Most models take only a few distinct composite inputs even when an NDList has many
+        // tensors (e.g. one dict with dozens of keys); start small to avoid over-allocation.
+        return indexMap != null ? indexMap : new HashMap<>(4);
+    }
+
     private static int addToMap(
             Map<String, Integer> map, String key, List<PairList<String, PtNDArray>> list) {
         return map.computeIfAbsent(
@@ -139,9 +151,7 @@ public final class IValueUtils {
             }
             int dot = name.indexOf('.');
             if (dot >= 0) {
-                if (indexMap == null) {
-                    indexMap = new HashMap<>();
-                }
+                indexMap = ensureIndexMap(indexMap);
                 int index = addToMap(indexMap, name.substring(0, dot), outputs);
                 PairList<String, PtNDArray> pl = outputs.get(index);
                 pl.add(name.substring(dot + 1), (PtNDArray) array);
@@ -152,31 +162,23 @@ public final class IValueUtils {
                             || name.charAt(name.length() - 1) == ')')) {
                 Matcher m;
                 if (PATTERN_LIST.matcher(name).matches()) {
-                    if (indexMap == null) {
-                        indexMap = new HashMap<>();
-                    }
+                    indexMap = ensureIndexMap(indexMap);
                     int index = addToMap(indexMap, name, outputs);
                     PairList<String, PtNDArray> pl = outputs.get(index);
                     pl.add("[]", (PtNDArray) array);
                 } else if (PATTERN_TUPLE.matcher(name).matches()) {
-                    if (indexMap == null) {
-                        indexMap = new HashMap<>();
-                    }
+                    indexMap = ensureIndexMap(indexMap);
                     int index = addToMap(indexMap, name, outputs);
                     PairList<String, PtNDArray> pl = outputs.get(index);
                     pl.add("()", (PtNDArray) array);
                 } else if ((m = PATTERN_TUPLE_OF_TUPLE.matcher(name)).matches()) {
-                    if (indexMap == null) {
-                        indexMap = new HashMap<>();
-                    }
+                    indexMap = ensureIndexMap(indexMap);
                     int index = addToMap(indexMap, name, outputs);
                     String key = m.group(1);
                     PairList<String, PtNDArray> pl = outputs.get(index);
                     pl.add(key, (PtNDArray) array);
                 } else if ((m = PATTERN_TUPLE_OF_MAP.matcher(name)).matches()) {
-                    if (indexMap == null) {
-                        indexMap = new HashMap<>();
-                    }
+                    indexMap = ensureIndexMap(indexMap);
                     String ivalueName = m.group(1);
                     int index = addToMap(indexMap, ivalueName, outputs);
                     String key = m.group(2);
@@ -214,6 +216,7 @@ public final class IValueUtils {
                 ret[i] = IValue.tupleFrom(arrays);
             } else if (key.startsWith("[")) {
                 // Tuple of map
+                int mapCapacity = Math.min(hashMapCapacity(pl.size()), 16);
                 Map<String, PtNDArray> map = null;
                 List<IValue> ivalues = new ArrayList<>();
                 String index = null;
@@ -226,7 +229,7 @@ public final class IValueUtils {
                             ivalues.add(IValue.stringMapFrom(map));
                         }
                         index = token[0];
-                        map = new HashMap<>();
+                        map = new HashMap<>(mapCapacity);
                     }
                     map.put(token[1], pair.getValue());
                 }
@@ -251,7 +254,7 @@ public final class IValueUtils {
                 ret[i] = IValueUtils.toTupleIValueRecur(arrays, dim, 0, 0).getKey();
             } else {
                 @SuppressWarnings("PMD.UseConcurrentHashMap")
-                Map<String, PtNDArray> map = new HashMap<>(pl.size() * 2);
+                Map<String, PtNDArray> map = new HashMap<>(hashMapCapacity(pl.size()));
                 for (Pair<String, PtNDArray> pair : pl) {
                     map.put(pair.getKey(), pair.getValue());
                 }
