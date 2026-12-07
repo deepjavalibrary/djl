@@ -15,6 +15,7 @@
 #include <torch/script.h>
 
 #include "ai_djl_pytorch_jni_PyTorchLibrary.h"
+#include "djl_pytorch_ivalue_utils.h"
 #include "djl_pytorch_jni_exception.h"
 #include "djl_pytorch_utils.h"
 
@@ -427,6 +428,14 @@ JNIEXPORT jboolean JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueIsTuple(
     JNIEnv* env, jobject jthis, jlong jhandle) {
   API_BEGIN()
   return reinterpret_cast<torch::IValue*>(jhandle)->isTuple();
+  API_END_RETURN()
+}
+
+JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_iValueToTensorHandles(
+    JNIEnv* env, jobject jthis, jlong jhandle) {
+  API_BEGIN()
+  auto* ivalue_ptr = reinterpret_cast<torch::IValue*>(jhandle);
+  return djl::pytorch::ivalue::TryFlattenToTensorHandles(env, *ivalue_ptr, /*move_single_tensor=*/false);
   API_END_RETURN()
 }
 

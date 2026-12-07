@@ -576,6 +576,9 @@ final class PyTorchLibrary {
             boolean isTrain,
             boolean separateCudaStream);
 
+    native long[] moduleForwardTensors(
+            long moduleHandle, long[] tensorHandles, boolean isTrain, boolean separateCudaStream);
+
     native void setGraphExecutorOptimize(boolean enabled);
 
     native void moduleWrite(long moduleHandle, OutputStream os, byte[] buffer, boolean writeSize);
@@ -635,6 +638,8 @@ final class PyTorchLibrary {
     native long[] iValueToIValueTuple(long iValueHandle);
 
     native long[] iValueToMap(long iValueHandle);
+
+    native long[] iValueToTensorHandles(long iValueHandle);
 
     native String iValueGetType(long iValueHandle);
 

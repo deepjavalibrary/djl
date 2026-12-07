@@ -38,6 +38,7 @@ public final class IValueUtils {
     private static final Pattern PATTERN_TUPLE_OF_MAP = Pattern.compile("(\\w+)(\\[\\d+/\\w+])");
     private static final boolean CUDA_STREAM =
             Boolean.getBoolean("ai.djl.pytorch.enable_cuda_stream");
+    private static final long[] EMPTY_HANDLES = new long[0];
 
     private IValueUtils() {}
 
@@ -50,6 +51,32 @@ public final class IValueUtils {
      * @return the result {@link NDList}
      */
     public static NDList forward(PtSymbolBlock block, NDList inputs, boolean isTrain) {
+        // Fast path for the common case where every input is an unnamed native tensor: pass
+        // torch::Tensor* handles directly into a single JNI forward call, bypassing per-input
+        // IValue creation/deletion and (for tensor/list/tuple-of-tensor outputs) per-output
+        // IValue unwrapping.
+        int inputSize = inputs.size();
+        if (inputSize > 0) {
+            long[] tensorHandles = tryExtractDirectTensorHandles(inputs, inputSize);
+            if (tensorHandles.length > 0) {
+                long[] result =
+                        PyTorchLibrary.LIB.moduleForwardTensors(
+                                block.getHandle(), tensorHandles, isTrain, CUDA_STREAM);
+                PtNDManager manager = (PtNDManager) inputs.get(0).getManager();
+                if (result.length >= 2 && result[0] == 0L) {
+                    // Non-tensor output (e.g. dict or string): result[1] holds the raw IValue.
+                    try (IValue iValue = new IValue(result[1])) {
+                        return iValue.toNDList(manager);
+                    }
+                }
+                NDList list = new NDList(result.length);
+                for (long handle : result) {
+                    list.add(new PtNDArray(manager, handle));
+                }
+                return list;
+            }
+        }
+
         Pair<IValue[], String> inputPair = getInputs(inputs);
         IValue[] ivalues = inputPair.getKey();
         String method = inputPair.getValue();
@@ -88,6 +115,27 @@ public final class IValueUtils {
         return new IValue(
                 PyTorchLibrary.LIB.moduleRunMethod(
                         block.getHandle(), methodName, iValueHandles, false, CUDA_STREAM));
+    }
+
+    private static long[] tryExtractDirectTensorHandles(NDList inputs, int size) {
+        // Scan names/types before allocating long[] so named/dict inputs bail out immediately
+        // with zero array allocation.
+        for (int i = 0; i < size; i++) {
+            NDArray array = inputs.get(i);
+            if (array.getName() != null || !(array instanceof PtNDArray)) {
+                return EMPTY_HANDLES;
+            }
+        }
+        long[] handles = new long[size];
+        for (int i = 0; i < size; i++) {
+            long handle = ((PtNDArray) inputs.get(i)).getHandle();
+            if (handle == -1L) {
+                // String PtNDArray uses sentinel handle -1L and must be wrapped as a string IValue.
+                return EMPTY_HANDLES;
+            }
+            handles[i] = handle;
+        }
+        return handles;
     }
 
     private static int addToMap(
