@@ -310,6 +310,7 @@ JNIEXPORT jbyteArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchDataPtr
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
   torch::Tensor tmp;
   const torch::Tensor* src = tensor_ptr;
+  // sparse and mkldnn are required to be converted to dense to access data ptr
   if (tensor_ptr->is_sparse() || tensor_ptr->is_mkldnn()) {
     tmp = tensor_ptr->to_dense();
     if (!tmp.is_contiguous()) {
