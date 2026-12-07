@@ -1719,26 +1719,28 @@ public final class JniUtils {
     }
 
     public static ByteBuffer getByteBuffer(PtNDArray ndArray, boolean tryDirect) {
-        // Operation is CPU only
-        if (!ndArray.getDevice().equals(Device.cpu())) {
-            ndArray = ndArray.toDevice(Device.cpu(), false);
-        }
         if (tryDirect) {
-            if (ndArray.isSparse()
-                    || getLayout(ndArray) == 2
-                    || !PyTorchLibrary.LIB.torchIsContiguous(ndArray.getHandle())) {
-                // keep the same lifecycle as origin NDArray
-                ndArray =
-                        new PtNDArray(
-                                ndArray.getManager(),
-                                PyTorchLibrary.LIB.torchToContiguous(ndArray.getHandle()));
+            // Fast path: zero extra array allocation when the tensor is already CPU dense
+            // contiguous. Returns null if conversion is needed.
+            ByteBuffer bb = PyTorchLibrary.LIB.torchToDirectByteBuffer(ndArray.getHandle(), null);
+            if (bb == null) {
+                long[] ownerHandle = new long[1];
+                bb = PyTorchLibrary.LIB.torchToDirectByteBuffer(ndArray.getHandle(), ownerHandle);
+                if (ownerHandle[0] != 0L) {
+                    // Attach the converted CPU contiguous tensor to the same NDManager so the
+                    // direct ByteBuffer's backing native memory stays alive for the manager's
+                    // lifecycle.
+                    attachDirectBufferOwner(ndArray.getManager(), ownerHandle[0]);
+                }
             }
-            return PyTorchLibrary.LIB
-                    .torchDirectByteBuffer(ndArray.getHandle())
-                    .order(ByteOrder.nativeOrder());
+            return bb.order(ByteOrder.nativeOrder());
         }
-        return ByteBuffer.wrap(PyTorchLibrary.LIB.torchDataPtr(ndArray.getHandle()))
+        return ByteBuffer.wrap(PyTorchLibrary.LIB.torchToByteArray(ndArray.getHandle()))
                 .order(ByteOrder.nativeOrder());
+    }
+
+    private static PtNDArray attachDirectBufferOwner(PtNDManager manager, long handle) {
+        return new PtNDArray(manager, handle);
     }
 
     public static void deleteNDArray(long handle) {
