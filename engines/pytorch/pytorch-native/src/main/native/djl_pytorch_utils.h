@@ -19,8 +19,11 @@
 #include <torch/csrc/api/include/torch/enum.h>
 #include <torch/script.h>
 
+#include <array>
 #include <iostream>
 #include <limits>
+#include <utility>
+#include <vector>
 #ifdef V1_13_X
 #include <c10/util/variant.h>
 #else
@@ -95,16 +98,105 @@ inline torch::ScalarType GetScalarTypeFromDType(jint dtype) {
   }
 }
 
+// Fixed-capacity stack buffer with transparent heap fallback for size > N.
+// Used with JNI Get*ArrayRegion/Set*ArrayRegion so common small-array calls avoid both
+// heap std::vector allocations and Get*ArrayElements GC-locker pinning.
+template <typename T, size_t N>
+class StackArray {
+ public:
+  explicit StackArray(size_t size) : size_(size) {
+    if (size_ > N) {
+      heap_.resize(size_);
+    }
+  }
+
+  T* data() { return size_ > N ? heap_.data() : stack_.data(); }
+  const T* data() const { return size_ > N ? heap_.data() : stack_.data(); }
+  size_t size() const { return size_; }
+  bool empty() const { return size_ == 0; }
+  T& operator[](size_t i) { return data()[i]; }
+  const T& operator[](size_t i) const { return data()[i]; }
+  const T* begin() const { return data(); }
+  const T* end() const { return data() + size_; }
+
+ private:
+  std::array<T, N> stack_;
+  std::vector<T> heap_;
+  size_t size_;
+};
+
+// Stack-backed int64_t view populated directly from a jlongArray via GetLongArrayRegion
+// (guarded by sizeof(jlong) == sizeof(int64_t)), avoiding an intermediate std::vector for <= 8 dims.
+class StackInt64Array : public StackArray<int64_t, 8> {
+ public:
+  StackInt64Array(JNIEnv* env, jlongArray jarray) : StackArray<int64_t, 8>(env->GetArrayLength(jarray)) {
+    static_assert(sizeof(jlong) == sizeof(int64_t), "jlong must match int64_t");
+    if (!empty()) {
+      env->GetLongArrayRegion(jarray, 0, static_cast<jsize>(size()), reinterpret_cast<jlong*>(data()));
+    }
+  }
+
+  torch::IntArrayRef ref() const { return torch::IntArrayRef(data(), size()); }
+  operator torch::IntArrayRef() const { return ref(); }
+  std::vector<int64_t> to_vector() const { return std::vector<int64_t>(begin(), end()); }
+};
+
+template <typename T>
+inline std::vector<T> GetObjectVecFromJHandles(JNIEnv* env, jlongArray jhandles) {
+  const auto len = static_cast<size_t>(env->GetArrayLength(jhandles));
+  StackArray<jlong, 64> jptrs(len);
+  if (len > 0) {
+    env->GetLongArrayRegion(jhandles, 0, static_cast<jsize>(len), jptrs.data());
+  }
+  std::vector<T> vec;
+  vec.reserve(len);
+  for (size_t i = 0; i < len; ++i) {
+    vec.emplace_back(*reinterpret_cast<const T*>(jptrs[i]));
+  }
+  return vec;
+}
+
+template <typename T, typename Container>
+inline jlongArray ToJLongPtrArray(JNIEnv* env, const Container& list) {
+  const size_t len = list.size();
+  jlongArray jarray = env->NewLongArray(static_cast<jsize>(len));
+  if (len == 0) {
+    return jarray;
+  }
+  StackArray<jlong, 64> jptrs(len);
+  for (size_t i = 0; i < len; ++i) {
+    const auto* element_ptr = new T(list[i]);
+    jptrs[i] = reinterpret_cast<uintptr_t>(element_ptr);
+  }
+  env->SetLongArrayRegion(jarray, 0, static_cast<jsize>(len), jptrs.data());
+  return jarray;
+}
+
+template <typename T>
+inline jlongArray ToJLongPtrArrayMove(JNIEnv* env, std::vector<T>&& list) {
+  const size_t len = list.size();
+  jlongArray jarray = env->NewLongArray(static_cast<jsize>(len));
+  if (len == 0) {
+    return jarray;
+  }
+  StackArray<jlong, 64> jptrs(len);
+  for (size_t i = 0; i < len; ++i) {
+    const auto* element_ptr = new T(std::move(list[i]));
+    jptrs[i] = reinterpret_cast<uintptr_t>(element_ptr);
+  }
+  env->SetLongArrayRegion(jarray, 0, static_cast<jsize>(len), jptrs.data());
+  return jarray;
+}
+
 inline torch::Device GetDeviceFromJDevice(JNIEnv* env, jintArray jdevice) {
-  jint* device = env->GetIntArrayElements(jdevice, JNI_FALSE);
-  auto device_type = static_cast<torch::DeviceType>(*device);
-  int device_idx = *(device + 1);
+  jint device[2];
+  env->GetIntArrayRegion(jdevice, 0, 2, device);
+  auto device_type = static_cast<torch::DeviceType>(device[0]);
+  int device_idx = device[1];
   if (device_type == torch::DeviceType::CPU) {
     device_idx = -1;
   }
-  torch::Device torch_device(device_type, device_idx);
-  env->ReleaseIntArrayElements(jdevice, device, djl::utils::jni::RELEASE_MODE);
-  return torch_device;
+  return torch::Device(device_type, device_idx);
 }
 
 #if !defined(__ANDROID__)
@@ -130,9 +222,9 @@ inline mode_t GetInterpolationMode(jint jmode) {
 
 inline std::vector<torch::indexing::TensorIndex> CreateTensorIndex(
     JNIEnv* env, jlongArray jmin_indices, jlongArray jmax_indices, jlongArray jstep_indices) {
-  const auto min_indices = djl::utils::jni::GetVecFromJLongArray(env, jmin_indices);
-  const auto max_indices = djl::utils::jni::GetVecFromJLongArray(env, jmax_indices);
-  const auto step_indices = djl::utils::jni::GetVecFromJLongArray(env, jstep_indices);
+  const StackInt64Array min_indices(env, jmin_indices);
+  const StackInt64Array max_indices(env, jmax_indices);
+  const StackInt64Array step_indices(env, jstep_indices);
   std::vector<torch::indexing::TensorIndex> indices;
   indices.reserve(min_indices.size());
   for (size_t i = 0; i < min_indices.size(); ++i) {
@@ -170,13 +262,16 @@ inline int64_t GetTensorByteSize(torch::IntArrayRef shape, int64_t element_size)
 }
 
 inline void* GetValidatedDirectBufferAddress(
-    JNIEnv* env, jobject jbuffer, torch::IntArrayRef shape, int64_t element_size) {
+    JNIEnv* env, jobject jbuffer, torch::IntArrayRef shape, int64_t element_size, int64_t* out_nbytes = nullptr) {
   void* address = env->GetDirectBufferAddress(jbuffer);
   const int64_t capacity = env->GetDirectBufferCapacity(jbuffer);
   TORCH_CHECK(address != nullptr && capacity >= 0, "Expected a direct ByteBuffer");
   const int64_t required = GetTensorByteSize(shape, element_size);
   TORCH_CHECK(capacity >= required, "Buffer is too small for the requested shape: ", capacity,
       " bytes available, ", required, " bytes required");
+  if (out_nbytes != nullptr) {
+    *out_nbytes = required;
+  }
   return address;
 }
 
