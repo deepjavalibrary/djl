@@ -455,3 +455,99 @@ JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchBackward(
   tensor_ptr->backward(*grad_ptr, keep_graph, create_graph);
   API_END()
 }
+
+namespace {
+
+// Converts a tensor to a CPU dense contiguous tensor when needed.
+torch::Tensor ToCpuDenseContiguous(const torch::Tensor& src) {
+  torch::Tensor tensor = src.device().is_cpu() ? src : src.to(torch::kCPU);
+  if (tensor.is_sparse() || tensor.is_mkldnn()) {
+    tensor = tensor.to_dense();
+  }
+  if (!tensor.is_contiguous()) {
+    tensor = tensor.contiguous();
+  }
+  return tensor;
+}
+
+}  // namespace
+
+// Single-JNI byte[] copy for JniUtils.getByteBuffer(ndArray, false): handles CPU transfer,
+// sparse/MKLDNN densification, and contiguity checks natively in one call.
+JNIEXPORT jbyteArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchToByteArray(
+    JNIEnv* env, jobject jthis, jlong jhandle) {
+  API_BEGIN()
+  const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
+  if (tensor_ptr->device().is_cpu() && !tensor_ptr->is_sparse() && !tensor_ptr->is_mkldnn()
+      && tensor_ptr->is_contiguous()) {
+    size_t nbytes = tensor_ptr->nbytes();
+    if (nbytes > 0x7fffffff) {
+      env->ThrowNew(ENGINE_EXCEPTION_CLASS, "toByteBuffer() is not supported for large tensor");
+      return env->NewByteArray(0);
+    }
+    jbyteArray result = env->NewByteArray(static_cast<jsize>(nbytes));
+    if (result != nullptr && nbytes > 0) {
+      env->SetByteArrayRegion(result, 0, static_cast<jsize>(nbytes), static_cast<const jbyte*>(tensor_ptr->data_ptr()));
+    }
+    return result;
+  }
+
+  torch::Tensor tensor = ToCpuDenseContiguous(*tensor_ptr);
+  size_t nbytes = tensor.nbytes();
+  if (nbytes > 0x7fffffff) {
+    env->ThrowNew(ENGINE_EXCEPTION_CLASS, "toByteBuffer() is not supported for large tensor");
+    return env->NewByteArray(0);
+  }
+  jbyteArray result = env->NewByteArray(static_cast<jsize>(nbytes));
+  if (result != nullptr && nbytes > 0) {
+    env->SetByteArrayRegion(result, 0, static_cast<jsize>(nbytes), static_cast<const jbyte*>(tensor.data_ptr()));
+  }
+  return result;
+  API_END_RETURN()
+}
+
+// Single-JNI direct ByteBuffer view for JniUtils.getByteBuffer(ndArray, true): when the tensor
+// is already CPU, dense, non-MKLDNN, and contiguous, wraps its data_ptr() directly without
+// allocating an extra tensor (even when jowner_out is nullptr). When conversion is needed and
+// jowner_out is nullptr, returns nullptr so Java can retry once with a 1-element ownerOut array;
+// otherwise converts to a CPU dense contiguous tensor and writes its heap handle into ownerOut[0]
+// so Java attaches it to the same NDManager and keeps the backing storage alive.
+JNIEXPORT jobject JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchToDirectByteBuffer(
+    JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jowner_out) {
+  API_BEGIN()
+  const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
+  if (tensor_ptr->device().is_cpu() && !tensor_ptr->is_sparse() && !tensor_ptr->is_mkldnn()
+      && tensor_ptr->is_contiguous()) {
+    size_t nbytes = tensor_ptr->nbytes();
+    if (nbytes > 0x7fffffff) {
+      env->ThrowNew(ENGINE_EXCEPTION_CLASS, "torchDirectByteBuffer() is not supported for large tensor");
+      return nullptr;
+    }
+    return env->NewDirectByteBuffer(tensor_ptr->data_ptr(), static_cast<jlong>(nbytes));
+  }
+
+  if (jowner_out == nullptr) {
+    return nullptr;
+  }
+
+  torch::Tensor converted = ToCpuDenseContiguous(*tensor_ptr);
+  size_t nbytes = converted.nbytes();
+  if (nbytes > 0x7fffffff) {
+    env->ThrowNew(ENGINE_EXCEPTION_CLASS, "torchDirectByteBuffer() is not supported for large tensor");
+    return nullptr;
+  }
+  auto* owner_ptr = new torch::Tensor(std::move(converted));
+  jobject bb = env->NewDirectByteBuffer(owner_ptr->data_ptr(), static_cast<jlong>(nbytes));
+  if (bb == nullptr || env->ExceptionCheck()) {
+    delete owner_ptr;
+    return nullptr;
+  }
+  jlong owner_handle = static_cast<jlong>(reinterpret_cast<uintptr_t>(owner_ptr));
+  env->SetLongArrayRegion(jowner_out, 0, 1, &owner_handle);
+  if (env->ExceptionCheck()) {
+    delete owner_ptr;
+    return nullptr;
+  }
+  return bb;
+  API_END_RETURN()
+}
