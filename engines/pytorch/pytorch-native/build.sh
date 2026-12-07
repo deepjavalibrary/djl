@@ -71,7 +71,7 @@ rm -rf build
 mkdir build && cd build
 mkdir classes
 javac -sourcepath ../../pytorch-engine/src/main/java/ ../../pytorch-engine/src/main/java/ai/djl/pytorch/jni/PyTorchLibrary.java -h include -d classes
-cmake -DCMAKE_PREFIX_PATH=libtorch -DPT_VERSION="${PT_VERSION}" -DUSE_CUDA="$USE_CUDA" ..
+cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=libtorch -DPT_VERSION="${PT_VERSION}" -DUSE_CUDA="$USE_CUDA" ..
 cmake --build . --config Release -- -j "${NUM_PROC}"
 if [[ "$FLAVOR" = cu* ]]; then
   # avoid link with libcudart.so.11.0
