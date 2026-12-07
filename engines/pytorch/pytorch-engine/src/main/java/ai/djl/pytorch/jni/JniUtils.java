@@ -1863,6 +1863,14 @@ public final class JniUtils {
         PyTorchLibrary.LIB.moduleEval(block.getHandle());
     }
 
+    public static void freezeModule(PtSymbolBlock block, String... preservedAttrs) {
+        PyTorchLibrary.LIB.moduleFreeze(block.getHandle(), preservedAttrs);
+    }
+
+    public static void optimizeForInference(PtSymbolBlock block, String... otherMethods) {
+        PyTorchLibrary.LIB.moduleOptimizeForInference(block.getHandle(), otherMethods);
+    }
+
     public static void enableTrainingMode(PtSymbolBlock block) {
         PyTorchLibrary.LIB.moduleTrain(block.getHandle());
     }
