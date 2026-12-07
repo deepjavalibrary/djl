@@ -1,0 +1,3 @@
+_JNI_OnLoad
+_JNI_OnUnload
+_Java_ai_djl_pytorch_jni_PyTorchLibrary_*
