@@ -24,7 +24,9 @@ import ai.djl.ndarray.types.Shape;
 import ai.djl.ndarray.types.SparseFormat;
 import ai.djl.nn.recurrent.RNN;
 import ai.djl.pytorch.jni.JniUtils;
+import ai.djl.util.Pair;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -629,7 +631,196 @@ public class PtNDArrayEx implements NDArrayEx {
             float negativeMiningRatio,
             float negativeMiningThreshold,
             int minNegativeSamples) {
-        throw new UnsupportedOperationException("Not implemented");
+        NDArray anchors = inputs.get(0);
+        NDArray labels = inputs.get(1);
+        NDArray preds = inputs.get(2);
+        NDManager manager = inputs.getManager();
+
+        int numBatches = Math.toIntExact(labels.size(0));
+        int numLabels = Math.toIntExact(labels.size(1));
+        int numAnchors = Math.toIntExact(anchors.size(1));
+        int numClasses = Math.toIntExact(preds.size(1));
+        float[] anchorData = anchors.toFloatArray();
+        float[] labelData = labels.toFloatArray();
+        float[] predData = negativeMiningRatio > 0 ? preds.toFloatArray() : null;
+        float[] locData =
+                new float[Math.multiplyExact(Math.multiplyExact(numBatches, numAnchors), 4)];
+        float[] maskData = new float[locData.length];
+        float[] classData = new float[Math.multiplyExact(numBatches, numAnchors)];
+
+        for (int batch = 0; batch < numBatches; batch++) {
+            int labelBase = batch * numLabels * 5;
+            int numValidGT = 0;
+            while (numValidGT < numLabels) {
+                int offset = labelBase + numValidGT * 5;
+                if (labelData[offset] == -1f
+                        && labelData[offset + 1] == -1f
+                        && labelData[offset + 2] == -1f
+                        && labelData[offset + 3] == -1f
+                        && labelData[offset + 4] == -1f) {
+                    break;
+                }
+                numValidGT++;
+            }
+            if (numValidGT == 0) {
+                continue;
+            }
+
+            // Keep each IoU for the greedy pass; subsequent passes reuse the best match per anchor.
+            float[] overlaps = new float[Math.multiplyExact(numAnchors, numValidGT)];
+            float[] bestIou = new float[numAnchors];
+            int[] bestGT = new int[numAnchors];
+            int[] anchorFlags = new int[numAnchors];
+            Arrays.fill(bestIou, -1f);
+            Arrays.fill(bestGT, -1);
+            Arrays.fill(anchorFlags, -1);
+            for (int anchor = 0; anchor < numAnchors; anchor++) {
+                int overlapBase = anchor * numValidGT;
+                for (int gt = 0; gt < numValidGT; gt++) {
+                    float iou =
+                            calculateOverlapAt(
+                                    anchorData, anchor * 4, labelData, labelBase + gt * 5 + 1);
+                    overlaps[overlapBase + gt] = iou;
+                    if (iou > bestIou[anchor]) {
+                        bestIou[anchor] = iou;
+                        bestGT[anchor] = gt;
+                    }
+                }
+            }
+
+            boolean[] gtMatched = new boolean[numValidGT];
+            int numPositive = 0;
+            for (int matched = 0; matched < numValidGT; matched++) {
+                int bestAnchor = -1;
+                int bestMatch = -1;
+                float maxOverlap = 1e-6f;
+                for (int anchor = 0; anchor < numAnchors; anchor++) {
+                    if (anchorFlags[anchor] == 1) {
+                        continue;
+                    }
+                    int overlapBase = anchor * numValidGT;
+                    for (int gt = 0; gt < numValidGT; gt++) {
+                        float iou = overlaps[overlapBase + gt];
+                        if (!gtMatched[gt] && iou > maxOverlap) {
+                            bestAnchor = anchor;
+                            bestMatch = gt;
+                            maxOverlap = iou;
+                        }
+                    }
+                }
+                if (bestAnchor == -1) {
+                    break;
+                }
+                bestGT[bestAnchor] = bestMatch;
+                anchorFlags[bestAnchor] = 1;
+                gtMatched[bestMatch] = true;
+                numPositive++;
+            }
+
+            if (iouThreshold > 0) {
+                for (int anchor = 0; anchor < numAnchors; anchor++) {
+                    if (anchorFlags[anchor] != 1 && bestIou[anchor] > iouThreshold) {
+                        anchorFlags[anchor] = 1;
+                        numPositive++;
+                    }
+                }
+            }
+
+            if (negativeMiningRatio > 0) {
+                int numNegative =
+                        Math.max(minNegativeSamples, (int) (numPositive * negativeMiningRatio));
+                numNegative = Math.min(numNegative, numAnchors - numPositive);
+                if (numNegative > 0) {
+                    List<Pair<Double, Integer>> candidates = new ArrayList<>();
+                    int predBase = batch * numClasses * numAnchors;
+                    for (int anchor = 0; anchor < numAnchors; anchor++) {
+                        if (anchorFlags[anchor] == 1
+                                || bestIou[anchor] >= negativeMiningThreshold) {
+                            continue;
+                        }
+                        float maxLogit = predData[predBase + anchor];
+                        for (int cls = 1; cls < numClasses; cls++) {
+                            maxLogit =
+                                    Math.max(
+                                            maxLogit,
+                                            predData[predBase + cls * numAnchors + anchor]);
+                        }
+                        double sum = 0;
+                        for (int cls = 0; cls < numClasses; cls++) {
+                            sum +=
+                                    Math.exp(
+                                            predData[predBase + cls * numAnchors + anchor]
+                                                    - maxLogit);
+                        }
+                        double backgroundProb =
+                                Math.exp(predData[predBase + anchor] - maxLogit) / sum;
+                        candidates.add(new Pair<>(backgroundProb, anchor));
+                    }
+                    // Smaller background probability means a harder negative.
+                    candidates.sort(Comparator.comparingDouble(Pair::getKey));
+                    for (int i = 0; i < Math.min(numNegative, candidates.size()); i++) {
+                        anchorFlags[candidates.get(i).getValue()] = 0;
+                    }
+                }
+            } else {
+                for (int anchor = 0; anchor < numAnchors; anchor++) {
+                    if (anchorFlags[anchor] != 1) {
+                        anchorFlags[anchor] = 0;
+                    }
+                }
+            }
+
+            int classBase = batch * numAnchors;
+            for (int anchor = 0; anchor < numAnchors; anchor++) {
+                int outputOffset = (classBase + anchor) * 4;
+                if (anchorFlags[anchor] != 1) {
+                    if (anchorFlags[anchor] == -1) {
+                        classData[classBase + anchor] = ignoreLabel;
+                    }
+                    continue;
+                }
+                int labelOffset = labelBase + bestGT[anchor] * 5;
+                int anchorOffset = anchor * 4;
+                classData[classBase + anchor] = labelData[labelOffset] + 1;
+                Arrays.fill(maskData, outputOffset, outputOffset + 4, 1f);
+
+                float aw = anchorData[anchorOffset + 2] - anchorData[anchorOffset];
+                float ah = anchorData[anchorOffset + 3] - anchorData[anchorOffset + 1];
+                float ax = (anchorData[anchorOffset] + anchorData[anchorOffset + 2]) * 0.5f;
+                float ay = (anchorData[anchorOffset + 1] + anchorData[anchorOffset + 3]) * 0.5f;
+                float gw = labelData[labelOffset + 3] - labelData[labelOffset + 1];
+                float gh = labelData[labelOffset + 4] - labelData[labelOffset + 2];
+                float gx = (labelData[labelOffset + 1] + labelData[labelOffset + 3]) * 0.5f;
+                float gy = (labelData[labelOffset + 2] + labelData[labelOffset + 4]) * 0.5f;
+                locData[outputOffset] = (gx - ax) / aw / 0.1f;
+                locData[outputOffset + 1] = (gy - ay) / ah / 0.1f;
+                locData[outputOffset + 2] = (float) (Math.log(gw / aw) / 0.2f);
+                locData[outputOffset + 3] = (float) (Math.log(gh / ah) / 0.2f);
+            }
+        }
+        return new NDList(
+                manager.create(locData, new Shape(numBatches, numAnchors * 4L)),
+                manager.create(maskData, new Shape(numBatches, numAnchors * 4L)),
+                manager.create(classData, new Shape(numBatches, numAnchors)));
+    }
+
+    private float calculateOverlapAt(float[] a, int aOffset, float[] b, int bOffset) {
+        float w =
+                Math.max(
+                        0f,
+                        Math.min(a[aOffset + 2], b[bOffset + 2])
+                                - Math.max(a[aOffset], b[bOffset]));
+        float h =
+                Math.max(
+                        0f,
+                        Math.min(a[aOffset + 3], b[bOffset + 3])
+                                - Math.max(a[aOffset + 1], b[bOffset + 1]));
+        float intersection = w * h;
+        float union =
+                (a[aOffset + 2] - a[aOffset]) * (a[aOffset + 3] - a[aOffset + 1])
+                        + (b[bOffset + 2] - b[bOffset]) * (b[bOffset + 3] - b[bOffset + 1])
+                        - intersection;
+        return union <= 0f ? 0f : intersection / union;
     }
 
     /** {@inheritDoc} */

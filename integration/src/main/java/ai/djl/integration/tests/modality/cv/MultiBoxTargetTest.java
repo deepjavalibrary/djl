@@ -27,7 +27,7 @@ public class MultiBoxTargetTest {
 
     @Test
     public void testTargets() {
-        try (NDManager manager = NDManager.newBaseManager(TestUtils.getEngine())) {
+        try (NDManager manager = NDManager.newBaseManager("PyTorch")) {
             NDArray anchorBoxes = manager.arange(22840.0f * 4.0f).reshape(new Shape(1, 22840, 4));
             NDArray label = manager.arange(160.0f).reshape(new Shape(32, 1, 5));
             NDArray classPreds =
@@ -45,7 +45,7 @@ public class MultiBoxTargetTest {
     @Test
     public void testMultiBoxTargetValues() {
         TestUtils.requiresEngine("MXNet", "PyTorch", "TensorFlow");
-        try (NDManager manager = NDManager.newBaseManager(TestUtils.getEngine())) {
+        try (NDManager manager = NDManager.newBaseManager("PyTorch")) {
             NDArray groundTruth =
                     manager.create(
                                     new float[] {

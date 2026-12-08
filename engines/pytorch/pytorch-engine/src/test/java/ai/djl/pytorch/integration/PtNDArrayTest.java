@@ -14,7 +14,9 @@ package ai.djl.pytorch.integration;
 
 import ai.djl.Device;
 import ai.djl.engine.EngineException;
+import ai.djl.modality.cv.MultiBoxTarget;
 import ai.djl.ndarray.NDArray;
+import ai.djl.ndarray.NDList;
 import ai.djl.ndarray.NDManager;
 import ai.djl.ndarray.types.DataType;
 import ai.djl.ndarray.types.Shape;
@@ -108,6 +110,37 @@ public class PtNDArrayTest {
         try (NDManager manager = NDManager.newBaseManager()) {
             NDArray array = manager.zeros(new Shape(10 * 2850, 18944), DataType.FLOAT32);
             Assert.assertThrows(EngineException.class, array::toByteArray);
+        }
+    }
+
+    @Test
+    public void testMultiBoxTargetNegativeMining() {
+        try (NDManager manager = NDManager.newBaseManager("PyTorch")) {
+            NDArray anchors =
+                    manager.create(
+                                    new float[] {
+                                        0f, 0f, 0.2f, 0.2f,
+                                        0.4f, 0.4f, 0.6f, 0.6f,
+                                        0.7f, 0.7f, 0.9f, 0.9f
+                                    })
+                            .reshape(1, 3, 4);
+            NDArray labels = manager.create(new float[] {2f, 0f, 0f, 0.2f, 0.2f}).reshape(1, 1, 5);
+            // Predictions are [batch, class, anchor]. Anchor 2 is the hardest negative.
+            NDArray predictions =
+                    manager.create(new float[] {0f, 2f, -2f, 0f, -2f, 2f}).reshape(1, 2, 3);
+            MultiBoxTarget target =
+                    MultiBoxTarget.builder()
+                            .optNegativeMinigRatio(0.5f)
+                            .optMinNegativeSamples(1)
+                            .optIgnoreLabel(-7f)
+                            .build();
+
+            NDList result = target.target(new NDList(anchors, labels, predictions));
+
+            Assert.assertEquals(result.get(2).toFloatArray(), new float[] {3f, -7f, 0f});
+            Assert.assertEquals(
+                    result.get(1).toFloatArray(),
+                    new float[] {1f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f});
         }
     }
 }
