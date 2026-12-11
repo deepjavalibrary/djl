@@ -26,6 +26,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * BertFullTokenizer runs end to end tokenization of input text
@@ -38,6 +39,13 @@ import java.util.List;
  * Bert Tokenizer</a>
  */
 public class BertFullTokenizer extends BertTokenizer {
+
+    private static final Pattern CJK_IDEOGRAPHS =
+            Pattern.compile(
+                    "[\\x{3400}-\\x{4DBF}\\x{4E00}-\\x{9FFF}\\x{F900}-\\x{FAFF}"
+                            + "\\x{20000}-\\x{2A6DF}\\x{2A700}-\\x{2B73F}"
+                            + "\\x{2B740}-\\x{2B81F}\\x{2B820}-\\x{2CEAF}"
+                            + "\\x{2F800}-\\x{2FA1F}]");
 
     private Vocabulary vocabulary;
     private List<TextProcessor> basicBertPreprocessors;
@@ -91,6 +99,7 @@ public class BertFullTokenizer extends BertTokenizer {
         processors.add(new TextCleaner(c -> c == 0 || c == 0xfffd || NlpUtils.isControl(c), '\0'));
         processors.add(new TextCleaner(NlpUtils::isWhiteSpace, ' '));
         processors.add(new LambdaProcessor(String::trim));
+        processors.add(new LambdaProcessor(s -> CJK_IDEOGRAPHS.matcher(s).replaceAll(" $0 ")));
         processors.add(new SimpleTokenizer());
         if (lowerCase) {
             processors.add(new LowerCaseConvertor());
