@@ -25,6 +25,7 @@ import ai.djl.repository.Repository;
 import ai.djl.translate.Pipeline;
 import ai.djl.util.PairList;
 import ai.djl.util.Progress;
+import ai.djl.util.Utils;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -112,7 +113,12 @@ public class CocoDetection extends ObjectDetectionDataset {
         coco.prepare();
         List<Long> imageIds = coco.getImageIds();
         for (long id : imageIds) {
-            Path imagePath = root.resolve(coco.getRelativeImagePath(id));
+            Path relativePath = coco.getRelativeImagePath(id);
+            Path imagePath = root.resolve(relativePath);
+            if (!Utils.isInsideDirectory(root, imagePath)) {
+                throw new IOException(
+                        "Image path is outside the dataset directory: " + relativePath);
+            }
             PairList<Long, Rectangle> labelOfImageId = getLabels(coco, id);
             if (!labelOfImageId.isEmpty()) {
                 imagePaths.add(imagePath);

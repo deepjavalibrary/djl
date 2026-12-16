@@ -16,14 +16,25 @@ import ai.djl.basicdataset.cv.BananaDetection;
 import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDManager;
 import ai.djl.ndarray.types.Shape;
+import ai.djl.repository.Repository;
 import ai.djl.testing.Assertions;
 import ai.djl.training.dataset.Batch;
 import ai.djl.training.dataset.Dataset;
 import ai.djl.translate.TranslateException;
+import ai.djl.util.JsonUtils;
+import ai.djl.util.Utils;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
+import org.testng.Assert;
 import org.testng.annotations.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
 public class BananaTest {
 
@@ -50,5 +61,51 @@ public class BananaTest {
             }
             break;
         }
+    }
+
+    @Test
+    public void testImagePathsInsideDatasetDirectory() throws IOException, TranslateException {
+        Path root = Files.createTempDirectory("banana");
+        try {
+            BananaDetection dataset = localDataset(root, "0.png", "../test/1.png");
+            dataset.prepare();
+            Assert.assertEquals(dataset.size(), 2);
+        } finally {
+            Utils.deleteQuietly(root);
+        }
+    }
+
+    @Test
+    public void testImagePathOutsideDatasetDirectory() throws IOException {
+        String[] names = {"../../0.png", fileSystemRoot().resolve("1.png").toString()};
+        for (String name : names) {
+            Path root = Files.createTempDirectory("banana");
+            try {
+                BananaDetection dataset = localDataset(root, name);
+                IOException e = Assert.expectThrows(IOException.class, dataset::prepare);
+                Assert.assertTrue(e.getMessage().endsWith(": " + name), e.getMessage());
+            } finally {
+                Utils.deleteQuietly(root);
+            }
+        }
+    }
+
+    private static Path fileSystemRoot() {
+        return Paths.get("").toAbsolutePath().getRoot();
+    }
+
+    private static BananaDetection localDataset(Path root, String... names) throws IOException {
+        JsonObject index = new JsonObject();
+        for (String name : names) {
+            index.add(name, JsonUtils.GSON.fromJson("[0,0.1,0.1,0.2,0.2]", JsonArray.class));
+        }
+        Path dir = root.resolve("train");
+        Files.createDirectories(dir);
+        Files.write(dir.resolve("index.file"), index.toString().getBytes(StandardCharsets.UTF_8));
+        return BananaDetection.builder()
+                .optUsage(Dataset.Usage.TRAIN)
+                .optRepository(Repository.newInstance("banana", root))
+                .setSampling(1, false)
+                .build();
     }
 }

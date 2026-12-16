@@ -26,6 +26,7 @@ import ai.djl.translate.Pipeline;
 import ai.djl.util.JsonUtils;
 import ai.djl.util.PairList;
 import ai.djl.util.Progress;
+import ai.djl.util.Utils;
 
 import com.google.gson.reflect.TypeToken;
 
@@ -108,7 +109,12 @@ public class PikachuDetection extends ObjectDetectionDataset {
             Map<String, List<Float>> metadata = JsonUtils.GSON.fromJson(reader, mapType);
             for (Map.Entry<String, List<Float>> entry : metadata.entrySet()) {
                 String imgName = entry.getKey();
-                imagePaths.add(usagePath.resolve(imgName));
+                Path imagePath = usagePath.resolve(imgName);
+                if (!Utils.isInsideDirectory(root, imagePath)) {
+                    throw new IOException(
+                            "Image path is outside the dataset directory: " + imgName);
+                }
+                imagePaths.add(imagePath);
 
                 List<Float> label = entry.getValue();
                 long objectClass = label.get(4).longValue();
