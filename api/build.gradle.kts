@@ -6,6 +6,7 @@ plugins {
 dependencies {
     api(libs.google.gson)
     api(libs.jna)
+    implementation(libs.graalvm.nativeimage)
     api(libs.apache.commons.compress) {
         exclude("org.apache.commons", "commons-lang3")
     }

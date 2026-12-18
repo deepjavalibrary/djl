@@ -12,6 +12,7 @@
  */
 package ai.djl.util;
 
+import org.graalvm.nativeimage.ImageInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -351,6 +352,9 @@ public final class ClassLoaderUtils {
      * bundles sources to load. Models that ship precompiled {@code .class} or {@code .jar} files
      * need only that flag, not this one.
      *
+     * <p>Compilation is skipped during GraalVM Native Image builds and execution. Bundle
+     * precompiled {@code .class} or {@code .jar} files when using Native Image.
+     *
      * @param dir the directory to scan java file.
      */
     public static void compileJavaClass(Path dir) {
@@ -369,6 +373,15 @@ public final class ClassLoaderUtils {
                             + " by default. Set DJL_COMPILE_JAVA=true or"
                             + " -Dai.djl.compile_java=true to enable it for models from a trusted"
                             + " source, or ship precompiled .class/.jar files instead.",
+                    files.length,
+                    dir);
+            return;
+        }
+        if (ImageInfo.inImageCode()) {
+            logger.error(
+                    "Cannot compile {} bundled java file(s) in {} in a GraalVM Native Image."
+                            + " Compile them before building the image and bundle the resulting"
+                            + " .class or .jar files instead.",
                     files.length,
                     dir);
             return;
