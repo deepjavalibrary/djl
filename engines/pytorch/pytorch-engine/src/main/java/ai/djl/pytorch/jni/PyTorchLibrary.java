@@ -50,7 +50,11 @@ final class PyTorchLibrary {
 
     native byte[] torchDataPtr(long handle);
 
+    native byte[] torchToByteArray(long handle);
+
     native ByteBuffer torchDirectByteBuffer(long handle);
+
+    native ByteBuffer torchToDirectByteBuffer(long handle, long[] ownerOut);
 
     native boolean torchIsContiguous(long handle);
 

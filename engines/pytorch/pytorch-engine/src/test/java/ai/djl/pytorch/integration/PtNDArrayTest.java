@@ -110,4 +110,47 @@ public class PtNDArrayTest {
             Assert.assertThrows(EngineException.class, array::toByteArray);
         }
     }
+
+    /**
+     * Exercises the single-JNI {@code torchToByteArray} and {@code torchToDirectByteBuffer} paths
+     * on contiguous, non-contiguous (transposed), and sparse COO tensors, verifying direct buffers
+     * stay readable after conversion.
+     */
+    @Test
+    public void testBatchedGetByteBuffer() {
+        TestRequirements.notMacX86();
+
+        try (NDManager manager = NDManager.newBaseManager(Device.cpu())) {
+            // Contiguous CPU dense fast path
+            NDArray contiguous = manager.create(new float[][] {{1f, 2f, 3f}, {4f, 5f, 6f}});
+            ByteBuffer direct = contiguous.toByteBuffer(true);
+            Assert.assertTrue(direct.isDirect());
+            float[] expected = {1f, 2f, 3f, 4f, 5f, 6f};
+            Assert.assertEquals(direct.asFloatBuffer(), FloatBuffer.wrap(expected));
+            Assert.assertEquals(
+                    contiguous.toByteBuffer(false).asFloatBuffer(), FloatBuffer.wrap(expected));
+
+            // Non-contiguous (transposed) tensor -> native contiguous conversion + manager owner
+            NDArray transposed = contiguous.transpose();
+            float[] expectedT = {1f, 4f, 2f, 5f, 3f, 6f};
+            ByteBuffer directT = transposed.toByteBuffer(true);
+            Assert.assertTrue(directT.isDirect());
+            Assert.assertEquals(directT.asFloatBuffer(), FloatBuffer.wrap(expectedT));
+            Assert.assertEquals(
+                    transposed.toByteBuffer(false).asFloatBuffer(), FloatBuffer.wrap(expectedT));
+
+            // Sparse COO tensor -> native to_dense() conversion + manager owner
+            NDArray coo =
+                    manager.createCoo(
+                            FloatBuffer.wrap(new float[] {7f, 9f}),
+                            new long[][] {{0, 1}, {1, 0}},
+                            new Shape(2, 2));
+            float[] expectedDense = {0f, 7f, 9f, 0f};
+            ByteBuffer directCoo = coo.toByteBuffer(true);
+            Assert.assertTrue(directCoo.isDirect());
+            Assert.assertEquals(directCoo.asFloatBuffer(), FloatBuffer.wrap(expectedDense));
+            Assert.assertEquals(
+                    coo.toByteBuffer(false).asFloatBuffer(), FloatBuffer.wrap(expectedDense));
+        }
+    }
 }
