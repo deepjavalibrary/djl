@@ -23,8 +23,8 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchPad(
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jshape, jdouble jvalue) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const auto shape_vec = djl::utils::jni::GetVecFromJLongArray(env, jshape);
-  const auto* result_ptr = new torch::Tensor(pad(*tensor_ptr, c10::ArrayRef(shape_vec), "constant", jvalue));
+  const utils::StackInt64Array shape_vec(env, jshape);
+  const auto* result_ptr = new torch::Tensor(pad(*tensor_ptr, shape_vec, "constant", jvalue));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
 }
@@ -60,7 +60,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNInterpolat
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jsize, jint jmode, jboolean jalign_corners) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const auto size_vec = djl::utils::jni::GetVecFromJLongArray(env, jsize);
+  const utils::StackInt64Array size_vec(env, jsize);
 
 #if defined(__ANDROID__)
   torch::Tensor result;
@@ -74,10 +74,11 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNInterpolat
     env->ThrowNew(ENGINE_EXCEPTION_CLASS, "This kind of mode is not supported on Android");
     return reinterpret_cast<uintptr_t>(nullptr);
   }
-  const auto* result_ptr = new torch::Tensor(result);
+  const auto* result_ptr = new torch::Tensor(std::move(result));
 #else
-  auto options =
-      torch::nn::functional::InterpolateFuncOptions().size(size_vec).mode(utils::GetInterpolationMode(jmode));
+  auto options = torch::nn::functional::InterpolateFuncOptions()
+                     .size(size_vec.to_vector())
+                     .mode(utils::GetInterpolationMode(jmode));
   // kNearest, kArea interpolate can't set align_corners
   if (jmode != 0 && jmode != 5) {
     options = options.align_corners(jalign_corners).antialias(true);
@@ -111,9 +112,9 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNConvNd(JNI
   if (jbias != djl::utils::jni::NULL_PTR) {
     bias = *reinterpret_cast<torch::Tensor*>(jbias);
   }
-  const std::vector<int64_t> strideVec = djl::utils::jni::GetVecFromJLongArray(env, jstride);
-  const std::vector<int64_t> paddingVec = djl::utils::jni::GetVecFromJLongArray(env, jpadding);
-  const std::vector<int64_t> dilationVec = djl::utils::jni::GetVecFromJLongArray(env, jdilation);
+  const utils::StackInt64Array strideVec(env, jstride);
+  const utils::StackInt64Array paddingVec(env, jpadding);
+  const utils::StackInt64Array dilationVec(env, jdilation);
 
   torch::Tensor* result_ptr = nullptr;
   long dim = weigtht_ptr->dim() - 2;
@@ -162,7 +163,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNLayerNorm(
   return 0;
 #else
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jinput);
-  const auto normalized_shape_vec = djl::utils::jni::GetVecFromJLongArray(env, jnormalizedshape);
+  const utils::StackInt64Array normalized_shape_vec(env, jnormalizedshape);
   torch::Tensor weight = {};
   torch::Tensor bias = {};
   if (jweight != djl::utils::jni::NULL_PTR) {
@@ -172,7 +173,10 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNLayerNorm(
     bias = *reinterpret_cast<torch::Tensor*>(jbias);
   }
   const auto* result_ptr = new torch::Tensor(torch::nn::functional::layer_norm(*tensor_ptr,
-      torch::nn::functional::LayerNormFuncOptions(normalized_shape_vec).weight(weight).bias(bias).eps(jeps)));
+      torch::nn::functional::LayerNormFuncOptions(normalized_shape_vec.to_vector())
+          .weight(weight)
+          .bias(bias)
+          .eps(jeps)));
   return reinterpret_cast<uintptr_t>(result_ptr);
 #endif
   API_END_RETURN()
@@ -212,7 +216,7 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNRnn(J
   API_BEGIN()
   const auto* input_ptr = reinterpret_cast<torch::Tensor*>(jinput);
   const auto* hx_ptr = reinterpret_cast<torch::Tensor*>(jhx);
-  const std::vector<torch::Tensor> params = djl::utils::jni::GetObjectVecFromJHandles<torch::Tensor>(env, jparams);
+  const std::vector<torch::Tensor> params = utils::GetObjectVecFromJHandles<torch::Tensor>(env, jparams);
 
   std::tuple<torch::Tensor, torch::Tensor> outputs;
   if (jactivation == 0) {
@@ -228,11 +232,10 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNRnn(J
 
   // process output
   jlongArray jarray = env->NewLongArray(2);
-  std::vector<jlong> jptrs;
-  jptrs.resize(2);
-  jptrs[0] = reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<0>(outputs)));
-  jptrs[1] = reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<1>(outputs)));
-  env->SetLongArrayRegion(jarray, 0, 2, jptrs.data());
+  jlong jptrs[2] = {
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<0>(outputs))))),
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<1>(outputs)))))};
+  env->SetLongArrayRegion(jarray, 0, 2, jptrs);
   return jarray;
   API_END_RETURN()
 }
@@ -243,18 +246,17 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNGru(J
   API_BEGIN()
   const auto* input_ptr = reinterpret_cast<torch::Tensor*>(jinput);
   const auto* hx_ptr = reinterpret_cast<torch::Tensor*>(jhx);
-  const std::vector<torch::Tensor> params = djl::utils::jni::GetObjectVecFromJHandles<torch::Tensor>(env, jparams);
+  const std::vector<torch::Tensor> params = utils::GetObjectVecFromJHandles<torch::Tensor>(env, jparams);
 
   std::tuple<torch::Tensor, torch::Tensor> outputs = torch::gru(*input_ptr, *hx_ptr, torch::TensorList(params),
       jhas_biases, jnum_layers, jdrop_rate, jtraining, jbidirectional, jbatch_first);
 
   // process output
   jlongArray jarray = env->NewLongArray(2);
-  std::vector<jlong> jptrs;
-  jptrs.resize(2);
-  jptrs[0] = reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<0>(outputs)));
-  jptrs[1] = reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<1>(outputs)));
-  env->SetLongArrayRegion(jarray, 0, 2, jptrs.data());
+  jlong jptrs[2] = {
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<0>(outputs))))),
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<1>(outputs)))))};
+  env->SetLongArrayRegion(jarray, 0, 2, jptrs);
   return jarray;
   API_END_RETURN()
 }
@@ -264,20 +266,19 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNLstm(
     jboolean jtraining, jboolean jbidirectional, jboolean jbatch_first) {
   API_BEGIN()
   const auto* input_ptr = reinterpret_cast<torch::Tensor*>(jinput);
-  const std::vector<torch::Tensor> hx = djl::utils::jni::GetObjectVecFromJHandles<torch::Tensor>(env, jhx);
-  const std::vector<torch::Tensor> params = djl::utils::jni::GetObjectVecFromJHandles<torch::Tensor>(env, jparams);
+  const std::vector<torch::Tensor> hx = utils::GetObjectVecFromJHandles<torch::Tensor>(env, jhx);
+  const std::vector<torch::Tensor> params = utils::GetObjectVecFromJHandles<torch::Tensor>(env, jparams);
 
   std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> outputs = torch::lstm(*input_ptr, torch::TensorList(hx),
       torch::TensorList(params), jhas_biases, jnum_layers, jdrop_rate, jtraining, jbidirectional, jbatch_first);
 
   // process output
   jlongArray jarray = env->NewLongArray(3);
-  std::vector<jlong> jptrs;
-  jptrs.resize(3);
-  jptrs[0] = reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<0>(outputs)));
-  jptrs[1] = reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<1>(outputs)));
-  jptrs[2] = reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<2>(outputs)));
-  env->SetLongArrayRegion(jarray, 0, 3, jptrs.data());
+  jlong jptrs[3] = {
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<0>(outputs))))),
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<1>(outputs))))),
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<2>(outputs)))))};
+  env->SetLongArrayRegion(jarray, 0, 3, jptrs);
   return jarray;
   API_END_RETURN()
 }
@@ -352,28 +353,28 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNMaxPool(JN
     jlongArray jkernel, jlongArray jstride, jlongArray jpadding, jboolean jceil_mode) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> kernel_vec = djl::utils::jni::GetVecFromJLongArray(env, jkernel);
-  const std::vector<int64_t> stride_vec = djl::utils::jni::GetVecFromJLongArray(env, jstride);
-  const std::vector<int64_t> padding_vec = djl::utils::jni::GetVecFromJLongArray(env, jpadding);
+  const utils::StackInt64Array kernel_vec(env, jkernel);
+  const utils::StackInt64Array stride_vec(env, jstride);
+  const utils::StackInt64Array padding_vec(env, jpadding);
   torch::Tensor* result_ptr = nullptr;
   long dim = tensor_ptr->dim() - 2;
   if (dim == 1) {
     result_ptr = new torch::Tensor(
-        torch::nn::functional::max_pool1d(*tensor_ptr, torch::nn::functional::MaxPool1dFuncOptions(kernel_vec)
-                                                           .stride(stride_vec)
-                                                           .padding(padding_vec)
+        torch::nn::functional::max_pool1d(*tensor_ptr, torch::nn::functional::MaxPool1dFuncOptions(kernel_vec.ref())
+                                                           .stride(stride_vec.ref())
+                                                           .padding(padding_vec.ref())
                                                            .ceil_mode(jceil_mode)));
   } else if (dim == 2) {
     result_ptr = new torch::Tensor(
-        torch::nn::functional::max_pool2d(*tensor_ptr, torch::nn::functional::MaxPool2dFuncOptions(kernel_vec)
-                                                           .stride(stride_vec)
-                                                           .padding(padding_vec)
+        torch::nn::functional::max_pool2d(*tensor_ptr, torch::nn::functional::MaxPool2dFuncOptions(kernel_vec.ref())
+                                                           .stride(stride_vec.ref())
+                                                           .padding(padding_vec.ref())
                                                            .ceil_mode(jceil_mode)));
   } else if (dim == 3) {
     result_ptr = new torch::Tensor(
-        torch::nn::functional::max_pool3d(*tensor_ptr, torch::nn::functional::MaxPool3dFuncOptions(kernel_vec)
-                                                           .stride(stride_vec)
-                                                           .padding(padding_vec)
+        torch::nn::functional::max_pool3d(*tensor_ptr, torch::nn::functional::MaxPool3dFuncOptions(kernel_vec.ref())
+                                                           .stride(stride_vec.ref())
+                                                           .padding(padding_vec.ref())
                                                            .ceil_mode(jceil_mode)));
   }
   return reinterpret_cast<uintptr_t>(result_ptr);
@@ -385,29 +386,29 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNAvgPool(JN
     jboolean jcount_include_pad) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jinput);
-  const std::vector<int64_t> kernel_vec = djl::utils::jni::GetVecFromJLongArray(env, jkernel_size);
-  const std::vector<int64_t> stride_vec = djl::utils::jni::GetVecFromJLongArray(env, jstride);
-  const std::vector<int64_t> padding_vec = djl::utils::jni::GetVecFromJLongArray(env, jpaddiing);
+  const utils::StackInt64Array kernel_vec(env, jkernel_size);
+  const utils::StackInt64Array stride_vec(env, jstride);
+  const utils::StackInt64Array padding_vec(env, jpaddiing);
 
   torch::Tensor* result_ptr = nullptr;
   long dim = tensor_ptr->dim() - 2;
   if (dim == 1) {
     result_ptr = new torch::Tensor(
-        torch::nn::functional::avg_pool1d(*tensor_ptr, torch::nn::functional::AvgPool1dFuncOptions(kernel_vec)
-                                                           .stride(stride_vec)
-                                                           .padding(padding_vec)
+        torch::nn::functional::avg_pool1d(*tensor_ptr, torch::nn::functional::AvgPool1dFuncOptions(kernel_vec.ref())
+                                                           .stride(stride_vec.ref())
+                                                           .padding(padding_vec.ref())
                                                            .ceil_mode(jceil_mode)));
   } else if (dim == 2) {
     result_ptr = new torch::Tensor(
-        torch::nn::functional::avg_pool2d(*tensor_ptr, torch::nn::functional::AvgPool2dFuncOptions(kernel_vec)
-                                                           .stride(stride_vec)
-                                                           .padding(padding_vec)
+        torch::nn::functional::avg_pool2d(*tensor_ptr, torch::nn::functional::AvgPool2dFuncOptions(kernel_vec.ref())
+                                                           .stride(stride_vec.ref())
+                                                           .padding(padding_vec.ref())
                                                            .ceil_mode(jceil_mode)));
   } else if (dim == 3) {
     result_ptr = new torch::Tensor(
-        torch::nn::functional::avg_pool3d(*tensor_ptr, torch::nn::functional::AvgPool3dFuncOptions(kernel_vec)
-                                                           .stride(stride_vec)
-                                                           .padding(padding_vec)
+        torch::nn::functional::avg_pool3d(*tensor_ptr, torch::nn::functional::AvgPool3dFuncOptions(kernel_vec.ref())
+                                                           .stride(stride_vec.ref())
+                                                           .padding(padding_vec.ref())
                                                            .ceil_mode(jceil_mode)));
   }
   return reinterpret_cast<uintptr_t>(result_ptr);
@@ -418,19 +419,19 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNAdaptiveAv
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray joutput_size) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> output_vec = djl::utils::jni::GetVecFromJLongArray(env, joutput_size);
+  const utils::StackInt64Array output_vec(env, joutput_size);
 
   torch::Tensor* result_ptr = nullptr;
   long dim = tensor_ptr->dim() - 2;
   if (dim == 1) {
     result_ptr = new torch::Tensor(torch::nn::functional::adaptive_avg_pool1d(
-        *tensor_ptr, torch::nn::functional::AdaptiveAvgPool1dFuncOptions(output_vec)));
+        *tensor_ptr, torch::nn::functional::AdaptiveAvgPool1dFuncOptions(output_vec.ref())));
   } else if (dim == 2) {
     result_ptr = new torch::Tensor(torch::nn::functional::adaptive_avg_pool2d(
-        *tensor_ptr, torch::nn::functional::AdaptiveAvgPool2dFuncOptions(output_vec)));
+        *tensor_ptr, torch::nn::functional::AdaptiveAvgPool2dFuncOptions(output_vec.ref())));
   } else if (dim == 3) {
     result_ptr = new torch::Tensor(torch::nn::functional::adaptive_avg_pool3d(
-        *tensor_ptr, torch::nn::functional::AdaptiveAvgPool3dFuncOptions(output_vec)));
+        *tensor_ptr, torch::nn::functional::AdaptiveAvgPool3dFuncOptions(output_vec.ref())));
   }
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -440,19 +441,19 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNAdaptiveMa
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray joutput_size) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> output_vec = djl::utils::jni::GetVecFromJLongArray(env, joutput_size);
+  const utils::StackInt64Array output_vec(env, joutput_size);
 
   torch::Tensor* result_ptr = nullptr;
   long dim = tensor_ptr->dim() - 2;
   if (dim == 1) {
     result_ptr = new torch::Tensor(torch::nn::functional::adaptive_max_pool1d(
-        *tensor_ptr, torch::nn::functional::AdaptiveMaxPool1dFuncOptions(output_vec)));
+        *tensor_ptr, torch::nn::functional::AdaptiveMaxPool1dFuncOptions(output_vec.ref())));
   } else if (dim == 2) {
     result_ptr = new torch::Tensor(torch::nn::functional::adaptive_max_pool2d(
-        *tensor_ptr, torch::nn::functional::AdaptiveMaxPool2dFuncOptions(output_vec)));
+        *tensor_ptr, torch::nn::functional::AdaptiveMaxPool2dFuncOptions(output_vec.ref())));
   } else if (dim == 3) {
     result_ptr = new torch::Tensor(torch::nn::functional::adaptive_max_pool3d(
-        *tensor_ptr, torch::nn::functional::AdaptiveMaxPool3dFuncOptions(output_vec)));
+        *tensor_ptr, torch::nn::functional::AdaptiveMaxPool3dFuncOptions(output_vec.ref())));
   }
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -462,17 +463,21 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNNLpPool(JNI
     jdouble jnorm_type, jlongArray jkernel_size, jlongArray jstride, jboolean jceil_mode) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jinput);
-  const std::vector<int64_t> kernel_vec = djl::utils::jni::GetVecFromJLongArray(env, jkernel_size);
-  const std::vector<int64_t> stride_vec = djl::utils::jni::GetVecFromJLongArray(env, jstride);
+  const utils::StackInt64Array kernel_vec(env, jkernel_size);
+  const utils::StackInt64Array stride_vec(env, jstride);
 
   torch::Tensor* result_ptr = nullptr;
   long dim = tensor_ptr->dim() - 2;
   if (dim == 1) {
     result_ptr = new torch::Tensor(torch::nn::functional::lp_pool1d(*tensor_ptr,
-        torch::nn::functional::LPPool1dFuncOptions(jnorm_type, kernel_vec).stride(stride_vec).ceil_mode(jceil_mode)));
+        torch::nn::functional::LPPool1dFuncOptions(jnorm_type, kernel_vec.ref())
+            .stride(stride_vec.ref())
+            .ceil_mode(jceil_mode)));
   } else if (dim == 2) {
     result_ptr = new torch::Tensor(torch::nn::functional::lp_pool2d(*tensor_ptr,
-        torch::nn::functional::LPPool2dFuncOptions(jnorm_type, kernel_vec).stride(stride_vec).ceil_mode(jceil_mode)));
+        torch::nn::functional::LPPool2dFuncOptions(jnorm_type, kernel_vec.ref())
+            .stride(stride_vec.ref())
+            .ceil_mode(jceil_mode)));
   }
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
