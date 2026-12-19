@@ -12,6 +12,9 @@
  */
 #include <torch/csrc/jit/python/update_graph_executor_opt.h>
 #include <torch/script.h>
+#if !defined(__ANDROID__)
+#include <torch/csrc/jit/passes/freeze_module.h>
+#endif
 
 #ifdef USE_CUDA
 #include <ATen/cuda/CUDAContext.h>
@@ -307,4 +310,63 @@ JNIEXPORT jobjectArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleGetM
   }
   return djl::utils::jni::GetStringArrayFromVec(env, jptrs);
   API_END_RETURN()
+}
+
+namespace {
+
+std::vector<std::string> GetOptionalStringVec(JNIEnv* env, jobjectArray jarray) {
+  std::vector<std::string> out;
+  if (jarray == nullptr) {
+    return out;
+  }
+  const auto len = static_cast<jsize>(env->GetArrayLength(jarray));
+  out.reserve(static_cast<size_t>(len));
+  for (jsize i = 0; i < len; ++i) {
+    auto* jstr = static_cast<jstring>(env->GetObjectArrayElement(jarray, i));
+    if (jstr != nullptr) {
+      out.emplace_back(djl::utils::jni::GetStringFromJString(env, jstr));
+      env->DeleteLocalRef(jstr);
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+// Freezes a TorchScript module in-place (inlining methods and folding immutable attributes and
+// parameters into constants). Requires eval mode; runs under NoGradGuard so constant-folding
+// passes never construct autograd state.
+JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleFreeze(
+    JNIEnv* env, jobject jthis, jlong jhandle, jobjectArray jpreserved_attrs) {
+  API_BEGIN()
+#if defined(__ANDROID__)
+  env->ThrowNew(ENGINE_EXCEPTION_CLASS, "moduleFreeze is not supported on Android");
+  return;
+#else
+  auto* module_ptr = reinterpret_cast<torch::jit::script::Module*>(jhandle);
+  std::vector<std::string> preserved_attrs = GetOptionalStringVec(env, jpreserved_attrs);
+  torch::NoGradGuard guard;
+  module_ptr->eval();
+  torch::jit::freeze_module_inplace(module_ptr, std::move(preserved_attrs));
+#endif
+  API_END()
+}
+
+// Runs LibTorch's torch::jit::optimize_for_inference pipeline (module freezing, Conv+BN /
+// Conv+Activation / Linear+Activation fusion, dropout removal, and backend weight prepacking)
+// and replaces the loaded module in-place.
+JNIEXPORT void JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_moduleOptimizeForInference(
+    JNIEnv* env, jobject jthis, jlong jhandle, jobjectArray jother_methods) {
+  API_BEGIN()
+#if defined(__ANDROID__)
+  env->ThrowNew(ENGINE_EXCEPTION_CLASS, "moduleOptimizeForInference is not supported on Android");
+  return;
+#else
+  auto* module_ptr = reinterpret_cast<torch::jit::script::Module*>(jhandle);
+  std::vector<std::string> other_methods = GetOptionalStringVec(env, jother_methods);
+  torch::NoGradGuard guard;
+  module_ptr->eval();
+  *module_ptr = torch::jit::optimize_for_inference(*module_ptr, other_methods);
+#endif
+  API_END()
 }

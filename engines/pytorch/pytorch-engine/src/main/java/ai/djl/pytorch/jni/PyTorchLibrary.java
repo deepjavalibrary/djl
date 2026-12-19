@@ -586,6 +586,10 @@ final class PyTorchLibrary {
 
     native String[] moduleGetMethodNames(long moduleHandle);
 
+    native void moduleFreeze(long moduleHandle, String[] preservedAttrs);
+
+    native void moduleOptimizeForInference(long moduleHandle, String[] otherMethods);
+
     native long iValueFromTensor(long tensorHandle);
 
     native long iValueFromBool(boolean value);
