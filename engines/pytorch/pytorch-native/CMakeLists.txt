@@ -60,7 +60,36 @@ if(USE_CUDA)
 endif()
 
 add_library(djl_torch SHARED ${SOURCE_FILES})
-set_property(TARGET djl_torch PROPERTY CXX_STANDARD 17)
+set_target_properties(djl_torch PROPERTIES
+    CXX_STANDARD 17
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+
+# Restrict dynamic symbol exports to JNI entry points only
+if(APPLE)
+    set(_EXPORT_LIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/djl_torch_macos.exp")
+    set_property(TARGET djl_torch APPEND_STRING PROPERTY LINK_FLAGS " -Wl,-exported_symbols_list,${_EXPORT_LIST}")
+    set_property(TARGET djl_torch APPEND PROPERTY LINK_DEPENDS "${_EXPORT_LIST}")
+elseif(UNIX)
+    set(_VERSION_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/djl_torch.map")
+    set_property(TARGET djl_torch APPEND_STRING PROPERTY LINK_FLAGS
+        " -Wl,--version-script=${_VERSION_SCRIPT} -Wl,--exclude-libs,ALL")
+    set_property(TARGET djl_torch APPEND PROPERTY LINK_DEPENDS "${_VERSION_SCRIPT}")
+endif()
+
+if(UNIX)
+    set(_IS_APPLE_FLAG 0)
+    if(APPLE)
+        set(_IS_APPLE_FLAG 1)
+    endif()
+    add_custom_command(TARGET djl_torch POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            -DLIB=$<TARGET_FILE:djl_torch>
+            -DIS_APPLE=${_IS_APPLE_FLAG}
+            -DNM_EXECUTABLE=${CMAKE_NM}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/assert_exports_clean.cmake"
+        COMMENT "Checking exported dynamic symbols of djl_torch")
+endif()
 
 # build host
 if(NOT BUILD_ANDROID)
@@ -69,7 +98,7 @@ if(NOT BUILD_ANDROID)
     # We have to kill the default rpath and use current dir
     set(CMAKE_SKIP_RPATH TRUE)
     if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
-        set_target_properties(djl_torch PROPERTIES LINK_FLAGS "-Wl,-rpath,$ORIGIN")
+        set_property(TARGET djl_torch APPEND_STRING PROPERTY LINK_FLAGS " -Wl,-rpath,$ORIGIN")
     endif()
     # The following code block is suggested to be used on Windows.
     # According to https://github.com/pytorch/pytorch/issues/25457,
