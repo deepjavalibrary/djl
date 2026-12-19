@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.6 FATAL_ERROR)
 
 project(djl_torch)
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 option(BUILD_ANDROID "Build the static djl_torch jni linked with libtorch statically" OFF)
 
 if(BUILD_ANDROID AND NOT DEFINED ANDROID_ABI)
