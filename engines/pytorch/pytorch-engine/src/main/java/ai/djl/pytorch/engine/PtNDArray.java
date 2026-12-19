@@ -62,11 +62,7 @@ public class PtNDArray extends NativeResource<Long> implements NDArray {
      */
     @SuppressWarnings("this-escape")
     public PtNDArray(PtNDManager manager, long handle) {
-        super(handle);
-        this.manager = manager;
-        this.ptNDArrayEx = new PtNDArrayEx(this);
-        manager.attachInternal(getUid(), this);
-        NDScope.register(this);
+        this(manager, handle, null, null, null, null, null);
     }
 
     /**
@@ -79,11 +75,38 @@ public class PtNDArray extends NativeResource<Long> implements NDArray {
      */
     @SuppressWarnings("this-escape")
     public PtNDArray(PtNDManager manager, long handle, ByteBuffer data) {
+        this(manager, handle, data, null, null, null, null);
+    }
+
+    /**
+     * Constructs a PyTorch {@code NDArray} from a native handle with pre-populated metadata to
+     * avoid redundant JNI metadata round-trips (internal. Use {@link NDManager} instead).
+     *
+     * @param manager the manager to attach the new array to
+     * @param handle the pointer to the native PyTorch memory
+     * @param data the direct buffer of the data, or {@code null} if owned natively
+     * @param shape the known shape, or {@code null} to query lazily from native
+     * @param dataType the known data type, or {@code null} to query lazily from native
+     * @param device the known device, or {@code null} to query lazily from native
+     * @param sparseFormat the known sparse format, or {@code null} to query lazily from native
+     */
+    @SuppressWarnings("this-escape")
+    public PtNDArray(
+            PtNDManager manager,
+            long handle,
+            ByteBuffer data,
+            Shape shape,
+            DataType dataType,
+            Device device,
+            SparseFormat sparseFormat) {
         super(handle);
         this.manager = manager;
-        this.ptNDArrayEx = new PtNDArrayEx(this);
+        this.dataRef = data;
+        this.shape = shape;
+        this.dataType = dataType;
+        this.device = device;
+        this.sparseFormat = sparseFormat;
         manager.attachInternal(getUid(), this);
-        dataRef = data;
         NDScope.register(this);
     }
 
@@ -1695,9 +1718,12 @@ public class PtNDArray extends NativeResource<Long> implements NDArray {
     /** {@inheritDoc} */
     @Override
     public PtNDArrayEx getNDArrayInternal() {
-        if (ptNDArrayEx == null) {
+        if (dataType == DataType.STRING) {
             throw new UnsupportedOperationException(
                     "NDArray operation is not supported for String tensor");
+        }
+        if (ptNDArrayEx == null) {
+            ptNDArrayEx = new PtNDArrayEx(this);
         }
         return ptNDArrayEx;
     }

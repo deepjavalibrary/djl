@@ -64,6 +64,8 @@ public final class JniUtils {
 
     private static final int BYTE_LENGTH = 4194304;
 
+    private static final DataType[] DATA_TYPES = DataType.values();
+
     private JniUtils() {}
 
     private static int layoutMapper(SparseFormat fmt, Device device) {
@@ -80,6 +82,15 @@ public final class JniUtils {
             throw new IllegalArgumentException(
                     "Current PyTorch only support SparseFormat.DENSE and SparseFormat.COO");
         }
+    }
+
+    private static Device knownDevice(Device device) {
+        // Non-CPU devices with an unspecified index (-1, e.g. Device.fromName("gpu") or "mps")
+        // resolve to a concrete index (such as 0) inside LibTorch; query lazily in that case.
+        if (device.getDeviceId() >= 0 || Device.Type.CPU.equals(device.getDeviceType())) {
+            return device;
+        }
+        return null;
     }
 
     public static boolean isGradMode() {
@@ -167,12 +178,13 @@ public final class JniUtils {
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
                         false);
 
+        Device resolvedDevice = knownDevice(device);
         if (layout == 1 || layout == 2 || device.isGpu()) {
             // MKLDNN & COO & GPU device will explicitly make a copy in native code
             // so we don't want to hold a reference on Java side
-            return new PtNDArray(manager, handle);
+            return new PtNDArray(manager, handle, null, shape, dType, resolvedDevice, fmt);
         }
-        return new PtNDArray(manager, handle, data);
+        return new PtNDArray(manager, handle, data, shape, dType, resolvedDevice, fmt);
     }
 
     public static void emptyCudaCache() {
@@ -189,7 +201,12 @@ public final class JniUtils {
                         dType.ordinal(),
                         layoutVal,
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                shape,
+                dType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray createZerosNdArray(
@@ -202,7 +219,12 @@ public final class JniUtils {
                         dType.ordinal(),
                         layoutVal,
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                shape,
+                dType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray createOnesNdArray(
@@ -215,7 +237,12 @@ public final class JniUtils {
                         dType.ordinal(),
                         layoutVal,
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                shape,
+                dType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray full(
@@ -234,7 +261,12 @@ public final class JniUtils {
                         dType.ordinal(),
                         layoutVal,
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                shape,
+                dType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray zerosLike(
@@ -247,7 +279,12 @@ public final class JniUtils {
                         dType.ordinal(),
                         layoutVal,
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                null,
+                dType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray onesLike(
@@ -260,7 +297,12 @@ public final class JniUtils {
                         dType.ordinal(),
                         layoutVal,
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                null,
+                dType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray arange(
@@ -281,7 +323,12 @@ public final class JniUtils {
                         dType.ordinal(),
                         layoutVal,
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                null,
+                dType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray linspace(
@@ -302,14 +349,24 @@ public final class JniUtils {
                         dType.ordinal(),
                         layoutVal,
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                null,
+                dType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray createSparseCoo(PtNDArray indices, PtNDArray values, Shape shape) {
         return new PtNDArray(
                 values.getManager(),
                 PyTorchLibrary.LIB.torchSparseCoo(
-                        shape.getShape(), indices.getHandle(), values.getHandle(), false));
+                        shape.getShape(), indices.getHandle(), values.getHandle(), false),
+                null,
+                shape,
+                null,
+                null,
+                SparseFormat.COO);
     }
 
     public static PtNDArray to(PtNDArray ndArray, DataType dataType, Device device) {
@@ -324,7 +381,12 @@ public final class JniUtils {
                 PyTorchLibrary.LIB.torchTo(
                         ndArray.getHandle(),
                         dataType.ordinal(),
-                        new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()}));
+                        new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()}),
+                null,
+                null,
+                dataType,
+                knownDevice(device),
+                null);
     }
 
     public static PtNDArray toSparse(PtNDArray ndArray) {
@@ -1318,7 +1380,12 @@ public final class JniUtils {
                         dataType.ordinal(),
                         layoutMapper(SparseFormat.DENSE, device),
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                size,
+                dataType,
+                knownDevice(device),
+                SparseFormat.DENSE);
     }
 
     public static PtNDArray randperm(
@@ -1330,7 +1397,12 @@ public final class JniUtils {
                         dataType.ordinal(),
                         layoutMapper(SparseFormat.DENSE, device),
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                new Shape(n),
+                dataType,
+                knownDevice(device),
+                SparseFormat.DENSE);
     }
 
     public static PtNDArray normal(
@@ -1349,7 +1421,12 @@ public final class JniUtils {
                         dataType.ordinal(),
                         layoutMapper(SparseFormat.DENSE, device),
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                size,
+                dataType,
+                knownDevice(device),
+                SparseFormat.DENSE);
     }
 
     public static PtNDArray uniform(
@@ -1368,7 +1445,12 @@ public final class JniUtils {
                         dataType.ordinal(),
                         layoutMapper(SparseFormat.DENSE, device),
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                size,
+                dataType,
+                knownDevice(device),
+                SparseFormat.DENSE);
     }
 
     public static PtNDArray eye(
@@ -1381,7 +1463,12 @@ public final class JniUtils {
                         dataType.ordinal(),
                         layoutMapper(fmt, device),
                         new int[] {PtDeviceType.toDeviceType(device), device.getDeviceId()},
-                        false));
+                        false),
+                null,
+                new Shape(n, m),
+                dataType,
+                knownDevice(device),
+                fmt);
     }
 
     public static PtNDArray hannWindow(
@@ -1692,7 +1779,7 @@ public final class JniUtils {
 
     public static DataType getDataType(PtNDArray ndArray) {
         int dataType = PyTorchLibrary.LIB.torchDType(ndArray.getHandle());
-        return DataType.values()[dataType];
+        return DATA_TYPES[dataType];
     }
 
     public static Device getDevice(PtNDArray ndArray) {

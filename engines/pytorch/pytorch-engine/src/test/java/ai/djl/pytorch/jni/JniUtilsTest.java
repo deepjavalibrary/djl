@@ -14,11 +14,13 @@ package ai.djl.pytorch.jni;
 
 import ai.djl.Device;
 import ai.djl.engine.EngineException;
+import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDManager;
 import ai.djl.ndarray.types.DataType;
 import ai.djl.ndarray.types.Shape;
 import ai.djl.ndarray.types.SparseFormat;
 import ai.djl.pytorch.engine.PtNDArray;
+import ai.djl.pytorch.engine.PtNDArrayEx;
 import ai.djl.pytorch.engine.PtNDManager;
 import ai.djl.testing.TestRequirements;
 
@@ -27,6 +29,7 @@ import org.testng.annotations.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 
 public class JniUtilsTest {
 
@@ -96,6 +99,63 @@ public class JniUtilsTest {
                             SparseFormat.DENSE,
                             Device.cpu());
             Assert.assertEquals(array.toFloatArray(), new float[] {1f, 2f, 3f, 4f});
+        }
+    }
+
+    /**
+     * Verifies pre-populated {@link PtNDArray} metadata matches native queries across creation ops,
+     * and that {@link PtNDArray#getNDArrayInternal()} initializes lazily for numeric tensors while
+     * still rejecting string tensors.
+     */
+    @Test
+    public void testPrePopulatedMetadataAndLazyInternal() {
+        TestRequirements.notMacX86();
+
+        try (PtNDManager manager = (PtNDManager) NDManager.newBaseManager(Device.cpu())) {
+            ByteBuffer buf = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
+            PtNDArray base = manager.create(buf, new Shape(2, 2), DataType.FLOAT32);
+            PtNDArray coo =
+                    (PtNDArray)
+                            manager.createCoo(
+                                    FloatBuffer.wrap(new float[] {1f, 2f}),
+                                    new long[][] {{0, 1}, {1, 0}},
+                                    new Shape(2, 2));
+            PtNDArray[] arrays = {
+                base,
+                manager.create(new Shape(3, 4), DataType.INT64),
+                (PtNDArray) manager.zeros(new Shape(2, 3), DataType.FLOAT32),
+                (PtNDArray) manager.ones(new Shape(4), DataType.INT32),
+                (PtNDArray) manager.full(new Shape(2, 2), 3f, DataType.FLOAT64),
+                (PtNDArray) base.zerosLike(),
+                (PtNDArray) base.onesLike(),
+                (PtNDArray) manager.arange(0f, 5f, 1f, DataType.FLOAT32),
+                (PtNDArray) manager.linspace(0f, 1f, 5),
+                coo,
+                (PtNDArray) manager.eye(3, 3, 0, DataType.FLOAT32),
+                (PtNDArray) manager.randomInteger(0, 10, new Shape(5), DataType.INT64),
+                (PtNDArray) manager.randomNormal(0f, 1f, new Shape(2, 2), DataType.FLOAT32),
+                (PtNDArray) manager.randomUniform(0f, 1f, new Shape(2, 2), DataType.FLOAT32),
+                (PtNDArray) manager.randomPermutation(6),
+                (PtNDArray)
+                        manager.ones(new Shape(2), DataType.FLOAT32).toType(DataType.INT64, true)
+            };
+            Assert.assertEquals(coo.getSparseFormat(), SparseFormat.COO);
+            for (PtNDArray array : arrays) {
+                Assert.assertEquals(array.getShape(), JniUtils.getShape(array));
+                Assert.assertEquals(array.getDataType(), JniUtils.getDataType(array));
+                Assert.assertEquals(array.getDevice(), JniUtils.getDevice(array));
+                Assert.assertEquals(array.getSparseFormat(), JniUtils.getSparseFormat(array));
+            }
+
+            // Lazy PtNDArrayEx initialization returns and caches the same instance
+            PtNDArrayEx ex1 = arrays[0].getNDArrayInternal();
+            PtNDArrayEx ex2 = arrays[0].getNDArrayInternal();
+            Assert.assertNotNull(ex1);
+            Assert.assertSame(ex1, ex2);
+
+            // String tensors must still throw UnsupportedOperationException
+            NDArray strArray = manager.create("hello");
+            Assert.assertThrows(UnsupportedOperationException.class, strArray::getNDArrayInternal);
         }
     }
 }

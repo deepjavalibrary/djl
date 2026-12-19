@@ -49,6 +49,10 @@ public class PtSymbolBlock extends AbstractSymbolBlock implements AutoCloseable 
 
     private static final Logger logger = LoggerFactory.getLogger(PtSymbolBlock.class);
 
+    // LibTorch's graph executor optimizer flag is thread-local; remember the last value applied on
+    // each thread so setting ai.djl.pytorch.graph_optimizer does not incur a JNI call per forward.
+    private static final ThreadLocal<Boolean> APPLIED_GRAPH_OPTIMIZER = new ThreadLocal<>();
+
     private AtomicReference<Long> handle;
     private String uid;
     private PtNDManager manager;
@@ -125,15 +129,20 @@ public class PtSymbolBlock extends AbstractSymbolBlock implements AutoCloseable 
             }
         }
 
-        if (System.getProperty("ai.djl.pytorch.graph_optimizer") != null) {
+        String graphOptimizer = System.getProperty("ai.djl.pytorch.graph_optimizer");
+        if (graphOptimizer != null) {
             /*
              * By default, graph_optimizer is enabled. But it requires a warm-up time in a few
              * inference calls. This optimizer setting is thread local, thus has to be disabled per
              * thread. User must programmatically call JniUtils.setGraphExecutorOptimize(false) if
              * he wants to disable graph optimizer per model.
              */
-            boolean setOptimizer = Boolean.getBoolean("ai.djl.pytorch.graph_optimizer");
-            JniUtils.setGraphExecutorOptimize(setOptimizer);
+            boolean setOptimizer = Boolean.parseBoolean(graphOptimizer);
+            Boolean applied = APPLIED_GRAPH_OPTIMIZER.get();
+            if (applied == null || applied != setOptimizer) {
+                JniUtils.setGraphExecutorOptimize(setOptimizer);
+                APPLIED_GRAPH_OPTIMIZER.set(setOptimizer);
+            }
         }
         if (first) {
             synchronized (this) {
