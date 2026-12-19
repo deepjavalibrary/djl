@@ -461,11 +461,17 @@ public class IValue extends NativeResource<Long> {
      * @return the {@code NDList} value of this IValue
      */
     public NDList toNDList(PtNDManager manager) {
-        if (isTensor()) {
-            return new NDList(toTensor(manager));
-        } else if (isTensorList()) {
-            return new NDList(toTensorArray(manager));
-        } else if (isMap()) {
+        // Fast path: flatten Tensor, TensorList, or nested Tuple/List of Tensors in a single JNI
+        // call, avoiding per-node type probes and intermediate IValue allocations.
+        long[] tensorHandles = PyTorchLibrary.LIB.iValueToTensorHandles(getHandle());
+        if (tensorHandles != null) {
+            NDList list = new NDList(tensorHandles.length);
+            for (long tensorHandle : tensorHandles) {
+                list.add(new PtNDArray(manager, tensorHandle));
+            }
+            return list;
+        }
+        if (isMap()) {
             // Only allows one level <String, NDArray> type of map
             NDList list = new NDList();
             Map<String, IValue> map = toIValueMap();

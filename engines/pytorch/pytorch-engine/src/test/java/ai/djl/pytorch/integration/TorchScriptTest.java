@@ -21,6 +21,7 @@ import ai.djl.ndarray.types.Shape;
 import ai.djl.pytorch.engine.PtNDArray;
 import ai.djl.pytorch.engine.PtNDManager;
 import ai.djl.pytorch.engine.PtSymbolBlock;
+import ai.djl.pytorch.jni.IValueUtils;
 import ai.djl.pytorch.jni.JniUtils;
 import ai.djl.repository.zoo.Criteria;
 import ai.djl.repository.zoo.ZooModel;
@@ -116,6 +117,42 @@ public class TorchScriptTest {
             PtSymbolBlock block = (PtSymbolBlock) model.getBlock();
             String[] result = JniUtils.getMethodNames(block);
             Assert.assertEquals(result[0], "forward");
+        }
+    }
+
+    /**
+     * Verifies the direct positional-tensor forward path ({@code moduleForwardTensors}) produces
+     * identical results to the general {@code moduleRunMethod} path (triggered via a named input)
+     * and that the cached {@code forward} method stays valid across train/eval mode switches.
+     */
+    @Test
+    public void testDirectTensorForwardMatchesGeneralPath() throws ModelException, IOException {
+        TestRequirements.notMacX86();
+
+        Criteria<NDList, NDList> criteria =
+                Criteria.builder()
+                        .setTypes(NDList.class, NDList.class)
+                        .optModelUrls("djl://ai.djl.pytorch/resnet/0.0.1/traced_resnet18")
+                        .optProgress(new ProgressBar())
+                        .build();
+        try (ZooModel<NDList, NDList> model = criteria.loadModel();
+                NDManager manager = model.getNDManager().newSubManager()) {
+            PtSymbolBlock block = (PtSymbolBlock) model.getBlock();
+            PtNDArray unnamed = (PtNDArray) manager.ones(new Shape(1, 3, 224, 224));
+            PtNDArray named = (PtNDArray) manager.ones(new Shape(1, 3, 224, 224));
+            named.setName("x");
+
+            // Direct fast path (unnamed native tensor) vs general moduleRunMethod path (named)
+            NDList fastOut = IValueUtils.forward(block, new NDList(unnamed), false);
+            NDList generalOut = IValueUtils.forward(block, new NDList(named), false);
+            Assert.assertEquals(fastOut.singletonOrThrow(), generalOut.singletonOrThrow());
+
+            // Cached forward method remains valid when running with isTrain=true and after eval()
+            NDList trainOut = IValueUtils.forward(block, new NDList(unnamed), true);
+            Assert.assertEquals(trainOut.singletonOrThrow().getShape(), new Shape(1, 1000));
+            JniUtils.enableInferenceMode(block);
+            NDList afterEvalOut = IValueUtils.forward(block, new NDList(unnamed), false);
+            Assert.assertEquals(afterEvalOut.singletonOrThrow(), generalOut.singletonOrThrow());
         }
     }
 }
