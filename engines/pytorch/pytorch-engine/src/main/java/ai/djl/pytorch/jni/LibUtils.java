@@ -171,14 +171,21 @@ public final class LibUtils {
                     .forEach(LibUtils::loadNativeLibrary);
 
             if (Files.exists((libDir.resolve("cudnn64_9.dll")))) {
-                loadNativeLibrary(libDir.resolve("cudnn_graph64_9.dll").toString());
-                loadNativeLibrary(libDir.resolve("cudnn_engines_precompiled64_9.dll").toString());
-                loadNativeLibrary(libDir.resolve("cudnn_engines_runtime_compiled64_9.dll").toString());
-                loadNativeLibrary(libDir.resolve("cudnn_heuristic64_9.dll").toString());
-                loadNativeLibrary(libDir.resolve("cudnn_ops64_9.dll").toString());
-                loadNativeLibrary(libDir.resolve("cudnn_cnn64_9.dll").toString());
-                loadNativeLibrary(libDir.resolve("cudnn_adv64_9.dll").toString());
-                loadNativeLibrary(libDir.resolve("cudnn64_9.dll").toString());
+                for (String dll :
+                        Arrays.asList(
+                                "cudnn_graph64_9.dll",
+                                "cudnn_engines_precompiled64_9.dll",
+                                "cudnn_engines_runtime_compiled64_9.dll",
+                                "cudnn_heuristic64_9.dll",
+                                "cudnn_ops64_9.dll",
+                                "cudnn_cnn64_9.dll",
+                                "cudnn_adv64_9.dll",
+                                "cudnn64_9.dll")) {
+                    Path p = libDir.resolve(dll);
+                    if (Files.exists(p)) {
+                        loadNativeLibrary(p.toString());
+                    }
+                }
             } else if (Files.exists((libDir.resolve("cudnn64_8.dll")))) {
                 loadNativeLibrary(libDir.resolve("cudnn64_8.dll").toString());
                 loadNativeLibrary(libDir.resolve("cudnn_ops_infer64_8.dll").toString());
