@@ -170,7 +170,23 @@ public final class LibUtils {
                     .map(Path::toString)
                     .forEach(LibUtils::loadNativeLibrary);
 
-            if (Files.exists((libDir.resolve("cudnn64_8.dll")))) {
+            if (Files.exists((libDir.resolve("cudnn64_9.dll")))) {
+                for (String dll :
+                        Arrays.asList(
+                                "cudnn_graph64_9.dll",
+                                "cudnn_engines_precompiled64_9.dll",
+                                "cudnn_engines_runtime_compiled64_9.dll",
+                                "cudnn_heuristic64_9.dll",
+                                "cudnn_ops64_9.dll",
+                                "cudnn_cnn64_9.dll",
+                                "cudnn_adv64_9.dll",
+                                "cudnn64_9.dll")) {
+                    Path p = libDir.resolve(dll);
+                    if (Files.exists(p)) {
+                        loadNativeLibrary(p.toString());
+                    }
+                }
+            } else if (Files.exists((libDir.resolve("cudnn64_8.dll")))) {
                 loadNativeLibrary(libDir.resolve("cudnn64_8.dll").toString());
                 loadNativeLibrary(libDir.resolve("cudnn_ops_infer64_8.dll").toString());
                 loadNativeLibrary(libDir.resolve("cudnn_ops_train64_8.dll").toString());
