@@ -197,7 +197,7 @@ public final class LibUtils {
             } else if (Files.exists((libDir.resolve("cudnn64_7.dll")))) {
                 loadNativeLibrary(libDir.resolve("cudnn64_7.dll").toString());
             }
-            
+
             if (!isCuda) {
                 deferred =
                         Arrays.asList(
