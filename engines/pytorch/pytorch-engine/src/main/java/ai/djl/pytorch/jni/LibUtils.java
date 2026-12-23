@@ -137,6 +137,7 @@ public final class LibUtils {
         Set<String> loadLater = new HashSet<>(deferred);
         try (Stream<Path> paths = Files.walk(libDir)) {
             Map<Path, Integer> rank = new ConcurrentHashMap<>();
+            List<String> libs = new ArrayList<>();
             paths.filter(
                             path -> {
                                 String name = path.getFileName().toString();
@@ -168,7 +169,8 @@ public final class LibUtils {
                             })
                     .sorted(Comparator.comparingInt(rank::get))
                     .map(Path::toString)
-                    .forEach(LibUtils::loadNativeLibrary);
+                    .forEach(libs::add);
+            loadNativeLibraries(libs);
 
             if (Files.exists((libDir.resolve("cudnn64_9.dll")))) {
                 for (String dll :
@@ -384,6 +386,30 @@ public final class LibUtils {
             if (tmp != null) {
                 Utils.deleteQuietly(tmp);
             }
+        }
+    }
+
+    private static void loadNativeLibraries(List<String> paths) {
+        // When a library is loaded by absolute path, Windows does not search that library's own
+        // directory for its dependencies, so a library can fail only because another library in
+        // the same directory has not been loaded yet. Retry the failures until a pass loads
+        // nothing new, then report the remaining error.
+        List<String> pending = new ArrayList<>(paths);
+        while (!pending.isEmpty()) {
+            List<String> failed = new ArrayList<>();
+            UnsatisfiedLinkError error = null;
+            for (String path : pending) {
+                try {
+                    loadNativeLibrary(path);
+                } catch (UnsatisfiedLinkError e) {
+                    failed.add(path);
+                    error = e;
+                }
+            }
+            if (error != null && failed.size() == pending.size()) {
+                throw error;
+            }
+            pending = failed;
         }
     }
 
