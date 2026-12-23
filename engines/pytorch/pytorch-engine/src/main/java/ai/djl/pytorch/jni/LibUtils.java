@@ -549,7 +549,7 @@ public final class LibUtils {
                         + flavor
                         + '/'
                         + JNI_LIB_NAME;
-        logger.info("Downloading jni {} to cache ...", url);
+        logger.info("Downloading JNI library from {} to {} ...", url, path.toAbsolutePath());
         Path tmp = null;
         try (InputStream is = Utils.openUrl(url)) {
             Files.createDirectories(cacheDir);
