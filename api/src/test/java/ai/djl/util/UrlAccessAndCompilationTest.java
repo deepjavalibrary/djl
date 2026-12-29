@@ -18,6 +18,7 @@ import ai.djl.translate.StackBatchifier;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import org.graalvm.nativeimage.ImageInfo;
 import org.testng.Assert;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeMethod;
@@ -341,6 +342,37 @@ public class UrlAccessAndCompilationTest {
                     "the bundled static initializer must not have run");
             Assert.assertFalse(ClassLoaderUtils.isDynamicCompilationEnabled());
         } finally {
+            deleteTree(dir);
+        }
+    }
+
+    @Test
+    public void testCompilationSkippedDuringNativeImageBuild() throws IOException {
+        if (Utils.getenv("DJL_COMPILE_JAVA") != null) {
+            throw new org.testng.SkipException("DJL_COMPILE_JAVA is set in the environment");
+        }
+        System.setProperty("ai.djl.compile_java", "true");
+        Assert.assertTrue(ClassLoaderUtils.isDynamicCompilationEnabled());
+        Path dir = Files.createTempDirectory("djl-compile-native-image");
+        Path classes = Files.createDirectories(dir.resolve("classes"));
+        Files.write(
+                classes.resolve("Hello.java"),
+                "public class Hello { public int v() { return 1; } }"
+                        .getBytes(StandardCharsets.UTF_8));
+        String savedImageCode = System.getProperty(ImageInfo.PROPERTY_IMAGE_CODE_KEY);
+        try {
+            // Native Image sets this property while analyzing image code. Simulating that value
+            // lets the ordinary JVM test exercise the same guard without requiring GraalVM.
+            System.setProperty(
+                    ImageInfo.PROPERTY_IMAGE_CODE_KEY,
+                    ImageInfo.PROPERTY_IMAGE_CODE_VALUE_BUILDTIME);
+            Assert.assertTrue(ImageInfo.inImageCode());
+            ClassLoaderUtils.compileJavaClass(classes);
+            Assert.assertFalse(
+                    Files.exists(classes.resolve("Hello.class")),
+                    "native-image builds must not compile bundled Java sources");
+        } finally {
+            restore(ImageInfo.PROPERTY_IMAGE_CODE_KEY, savedImageCode);
             deleteTree(dir);
         }
     }
