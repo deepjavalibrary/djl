@@ -18,6 +18,7 @@
 #include <jni.h>
 #include <torch/csrc/api/include/torch/enum.h>
 #include <torch/script.h>
+#include <torch/version.h>
 
 #include <iostream>
 #include <limits>
@@ -28,6 +29,11 @@
 #endif
 
 #include "djl_pytorch_jni_log.h"
+
+// torch::kUInt16, kUInt32 and kUInt64 were added in PyTorch 2.3.
+#if TORCH_VERSION_MAJOR > 2 || (TORCH_VERSION_MAJOR == 2 && TORCH_VERSION_MINOR >= 3)
+#define DJL_TORCH_HAS_UNSIGNED_TYPES
+#endif
 
 // The file is utilities that are used for JNI
 
@@ -65,6 +71,18 @@ inline jint GetDTypeFromScalarType(const torch::ScalarType& type) {
     return 7;
   } else if (torch::kComplexFloat == type) {
     return 8;
+  } else if (torch::kBFloat16 == type) {
+    return 11;
+#ifdef DJL_TORCH_HAS_UNSIGNED_TYPES
+  } else if (torch::kUInt64 == type) {
+    return 12;
+  } else if (torch::kUInt32 == type) {
+    return 13;
+  } else if (torch::kUInt16 == type) {
+    return 14;
+#endif
+  } else if (torch::kInt16 == type) {
+    return 15;
   } else {
     return 9;
   }
@@ -90,6 +108,18 @@ inline torch::ScalarType GetScalarTypeFromDType(jint dtype) {
       return torch::kBool;
     case 8:
       return torch::kComplexFloat;
+    case 11:
+      return torch::kBFloat16;
+#ifdef DJL_TORCH_HAS_UNSIGNED_TYPES
+    case 12:
+      return torch::kUInt64;
+    case 13:
+      return torch::kUInt32;
+    case 14:
+      return torch::kUInt16;
+#endif
+    case 15:
+      return torch::kInt16;
     default:
       TORCH_CHECK(false, "Unsupported DJL dtype ordinal: ", dtype);
   }
