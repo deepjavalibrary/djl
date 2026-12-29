@@ -22,10 +22,18 @@ public class RectangleTest {
         BoundingBox box = new Rectangle(1, 3, 4, 5);
         Rectangle rect = new Rectangle(1, 2, 3, 4);
         double iou = box.getIoU(rect);
-        Assert.assertEquals(iou, 0.47058823529411764, 0.00001);
+        // The boxes cover 20 and 12 units of area and share a 3 by 3 region.
+        Assert.assertEquals(iou, 9.0 / 23, 0.00001);
 
         rect = new Rectangle(6, 2, 3, 4);
         iou = box.getIoU(rect);
         Assert.assertEquals(iou, 0);
+    }
+
+    @Test
+    public void testNormalizedIoU() {
+        Rectangle box = new Rectangle(0, 0, 0.5, 0.5);
+        Assert.assertEquals(box.getIoU(new Rectangle(0.5, 0, 0.5, 0.5)), 0.0);
+        Assert.assertEquals(box.getIoU(new Rectangle(0.25, 0, 0.5, 0.5)), 1.0 / 3, 0.00001);
     }
 }

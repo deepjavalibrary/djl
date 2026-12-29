@@ -95,8 +95,8 @@ public class Rectangle implements BoundingBox, JsonSerializable {
         Rectangle rect = box.getBounds();
 
         // computing area of each rectangles
-        double s1 = (width + 1) * (height + 1);
-        double s2 = (rect.getWidth() + 1) * (rect.getHeight() + 1);
+        double s1 = width * height;
+        double s2 = rect.getWidth() * rect.getHeight();
         double sumArea = s1 + s2;
 
         // find each edge of intersect rectangle
@@ -106,11 +106,11 @@ public class Rectangle implements BoundingBox, JsonSerializable {
         double bottom = Math.min(getY() + getHeight(), rect.getY() + rect.getHeight());
 
         // judge if there is a intersect
-        if (left > right || top > bottom) {
+        if (left >= right || top >= bottom) {
             return 0.0;
         }
 
-        double intersect = (right - left + 1) * (bottom - top + 1);
+        double intersect = (right - left) * (bottom - top);
         return intersect / (sumArea - intersect);
     }
 
