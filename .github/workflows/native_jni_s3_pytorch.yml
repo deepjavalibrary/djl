@@ -114,7 +114,7 @@ jobs:
           curl.exe -L https://developer.download.nvidia.com/compute/cuda/11.7.1/local_installers/cuda_11.7.1_516.94_windows.exe -o cuda.exe
           curl.exe -L https://developer.download.nvidia.com/compute/redist/cudnn/v8.5.0/local_installers/11.7/cudnn-windows-x86_64-8.5.0.96_cuda11-archive.zip -o cudnn.zip
           cuda.exe -s
-          unzip.exe cudnn.zip
+          tar.exe -xf cudnn.zip
           cp.exe -a cudnn*/include cudnn*/lib cudnn*/bin "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v11.7/"
           rm.exe -Rf cuda.exe cuda.exe cudnn.zip cudnn*
       - name: Release cuda11 JNI
