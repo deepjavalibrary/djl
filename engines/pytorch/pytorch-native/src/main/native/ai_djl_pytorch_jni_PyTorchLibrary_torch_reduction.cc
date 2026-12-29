@@ -40,13 +40,13 @@ JNIEXPORT jlongArray JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchTopK(
     JNIEnv* env, jobject jthis, jlong jhandle, jlong jtopk, jlong jasix, jboolean jlargest, jboolean jsorted) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const auto output_tuple = tensor_ptr->topk(jtopk, jasix, jlargest, jsorted);
-  std::vector<jlong> jptrs;
-  jptrs.push_back(reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<0>(output_tuple))));
-  jptrs.push_back(reinterpret_cast<uintptr_t>(new torch::Tensor(std::get<1>(output_tuple))));
+  auto output_tuple = tensor_ptr->topk(jtopk, jasix, jlargest, jsorted);
+  jlong jptrs[2] = {
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<0>(output_tuple))))),
+      static_cast<jlong>(reinterpret_cast<uintptr_t>(new torch::Tensor(std::move(std::get<1>(output_tuple)))))};
   // Convert to jlongArray
-  jlongArray jarray = env->NewLongArray(jptrs.size());
-  env->SetLongArrayRegion(jarray, 0, jptrs.size(), jptrs.data());
+  jlongArray jarray = env->NewLongArray(2);
+  env->SetLongArrayRegion(jarray, 0, 2, jptrs);
   return jarray;
   API_END_RETURN()
 }
@@ -141,7 +141,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchSum__J_3JZ(
     JNIEnv* env, jobject jthis, jlong jhandle, jlongArray jdims, jboolean jkeep_dim) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> dims = djl::utils::jni::GetVecFromJLongArray(env, jdims);
+  const utils::StackInt64Array dims(env, jdims);
   const auto* result_ptr = new torch::Tensor(tensor_ptr->sum(dims, jkeep_dim == JNI_TRUE));
   return reinterpret_cast<uintptr_t>(result_ptr);
   API_END_RETURN()
@@ -191,7 +191,7 @@ JNIEXPORT jlong JNICALL Java_ai_djl_pytorch_jni_PyTorchLibrary_torchNorm(
     JNIEnv* env, jobject jthis, jlong jhandle, jint jord, jlongArray jaxes, jboolean jkeep_dims) {
   API_BEGIN()
   const auto* tensor_ptr = reinterpret_cast<torch::Tensor*>(jhandle);
-  const std::vector<int64_t> axes = djl::utils::jni::GetVecFromJLongArray(env, jaxes);
+  const utils::StackInt64Array axes(env, jaxes);
   const auto* result_ptr =
       new torch::Tensor(tensor_ptr->norm(c10::make_optional(c10::Scalar(jord)), axes, jkeep_dims == JNI_TRUE));
 
