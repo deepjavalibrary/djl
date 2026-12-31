@@ -83,6 +83,19 @@ public class MetricsTest {
         Metric invalid = Metric.parse("Disk.InvalidUnits:311");
         Assert.assertNotNull(invalid);
         Assert.expectThrows(IllegalArgumentException.class, invalid::getUnit);
+
+        Metric slashUnit = Metric.parse("Throughput.Count/Second:42.5|#Host:localhost");
+        Assert.assertNotNull(slashUnit);
+        Assert.assertEquals(slashUnit.getValue().doubleValue(), 42.5);
+        Assert.assertEquals(slashUnit.getUnit(), Unit.COUNT_PER_SECOND);
+
+        Metric upperE = Metric.parse("Latency.Microseconds:5.0E-4");
+        Assert.assertNotNull(upperE);
+        Assert.assertEquals(upperE.getValue().doubleValue(), 5.0E-4);
+
+        Metric plusExp = Metric.parse("Tokens.Count:1.5e+16");
+        Assert.assertNotNull(plusExp);
+        Assert.assertEquals(plusExp.getValue().doubleValue(), 1.5e+16);
     }
 
     @Test
