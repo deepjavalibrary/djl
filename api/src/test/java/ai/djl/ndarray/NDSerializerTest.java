@@ -115,6 +115,21 @@ public class NDSerializerTest {
     }
 
     @Test
+    public void testLongStringTensor() {
+        try (NDManager manager = NDManager.newBaseManager("PyTorch")) {
+            // encoded length needs both bytes of the 2-byte length prefix
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 300; ++i) {
+                sb.append((char) ('a' + i % 26));
+            }
+            String[] data = {sb.toString(), "world"};
+            byte[] buf = manager.create(data).encode();
+            NDArray decoded = NDArray.decode(manager, buf);
+            Assert.assertEquals(decoded.toStringArray(), data);
+        }
+    }
+
+    @Test
     public void testStringTensorCountMismatch() {
         try (NDManager manager = NDManager.newBaseManager("PyTorch")) {
             byte[] valid = manager.create(new String[] {"a", "b"}).encode();
