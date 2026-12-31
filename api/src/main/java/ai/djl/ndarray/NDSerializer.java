@@ -348,7 +348,7 @@ final class NDSerializer {
     }
 
     private static String readUTF(ByteBuffer bb) {
-        int len = (bb.get() & 0xFF << 8) + (bb.get() & 0xFF);
+        int len = ((bb.get() & 0xFF) << 8) | (bb.get() & 0xFF);
         byte[] buf = new byte[len];
         char[] chars = new char[len];
         bb.get(buf);
