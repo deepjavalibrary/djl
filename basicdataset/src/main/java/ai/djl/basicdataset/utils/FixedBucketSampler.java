@@ -112,7 +112,8 @@ public class FixedBucketSampler implements Sampler {
             for (int i = 0; i < numBuckets; ++i) {
                 set.add(Math.max(max - (numBuckets - i - 1) * step, min));
             }
-            int[] bucketKeys = set.stream().mapToInt(Integer::intValue).toArray();
+            // HashSet has no defined iteration order, the bucket keys must be ascending
+            int[] bucketKeys = set.stream().mapToInt(Integer::intValue).sorted().toArray();
 
             int index = 0;
             List<TextDataset.Sample> list = new ArrayList<>();
