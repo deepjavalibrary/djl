@@ -176,8 +176,13 @@ public final class RpcClient {
                     apiKey = Utils.getEnvOrSystemProperty("GENAI_API_KEY");
                 }
             }
-            httpHeaders.put(
-                    new CaseInsensitiveKey("OpenAI-Organization"), "org-IS5aEokdvmbYXyWeJhhwe5Xn");
+            String org = Utils.getEnvOrSystemProperty("OPENAI_ORG_ID");
+            if (org == null) {
+                org = Utils.getEnvOrSystemProperty("OPENAI_ORGANIZATION");
+            }
+            if (org != null) {
+                httpHeaders.put(new CaseInsensitiveKey("OpenAI-Organization"), org);
+            }
             String project = Utils.getEnvOrSystemProperty("OPENAI_PROJECT");
             if (project != null) {
                 httpHeaders.put(new CaseInsensitiveKey("OpenAI-Project"), project);
