@@ -28,7 +28,7 @@ public class Metric {
 
     private static final Pattern PATTERN =
             Pattern.compile(
-                    "\\s*([\\w\\s]+)\\.([\\w\\s]+):([0-9\\-,.e]+)(?>\\|#([^|]*))?(?>\\|(\\d+))?(?>\\|([cgh]))?");
+                    "\\s*([\\w\\s]+)\\.([\\w\\s/]+):([0-9\\-,.eE+]+)(?>\\|#([^|]*))?(?>\\|(\\d+))?(?>\\|([cgh]))?");
 
     private static final Dimension[] HOST = {new Dimension("Host", getLocalHostName())};
 
